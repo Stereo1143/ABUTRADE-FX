@@ -1,22 +1,14 @@
 
 import logging
 import os
-
 from datetime import datetime, timezone
 
 import psycopg
 
-
 logger = logging.getLogger(__name__)
 
-
 ALLOWED_TIMEFRAMES = {
-    "1m",
-    "5m",
-    "15m",
-    "30m",
-    "1h",
-    "4h",
+    "1m", "5m", "15m", "30m", "1h", "4h"
 }
 
 
@@ -32,9 +24,7 @@ def save_historical_import(
     database_url = os.getenv("DATABASE_URL")
 
     if not database_url:
-        raise RuntimeError(
-            "DATABASE_URL is not configured"
-        )
+        raise RuntimeError("DATABASE_URL is not configured")
 
     if not isinstance(symbol, str):
         raise ValueError("Invalid symbol")
@@ -69,12 +59,7 @@ def save_historical_import(
         last_time = max(timestamps) if timestamps else None
 
         rows_valid = len(candles)
-
-        rows_total = (
-            rows_valid
-            + rows_invalid
-            + duplicates
-        )
+        rows_total = rows_valid + rows_invalid + duplicates
 
         with psycopg.connect(
             database_url,
@@ -89,26 +74,7 @@ def save_historical_import(
 
                 cur.execute(
                     """
-                    SELECT COALESCE(MAX(id), 0) + 1
-                    FROM public.historical_imports
-                    """
-                )
-
-                import_id = cur.fetchone()[0]
-
-                cur.execute(
-                    """
-                    SELECT COALESCE(MAX(id), 0) + 1
-                    FROM public.historical_candles
-                    """
-                )
-
-                next_candle_id = cur.fetchone()[0]
-
-                cur.execute(
-                    """
                     INSERT INTO public.historical_imports (
-                        id,
                         symbol,
                         timeframe,
                         source,
@@ -124,14 +90,13 @@ def save_historical_import(
                         notes
                     )
                     VALUES (
-                        %s, %s, %s, %s, %s,
-                        'received',
+                        %s, %s, %s, %s, 'received',
                         %s, %s, %s, %s, %s,
                         %s, %s, %s
                     )
+                    RETURNING id
                     """,
                     (
-                        import_id,
                         symbol,
                         timeframe,
                         source,
@@ -147,9 +112,10 @@ def save_historical_import(
                     ),
                 )
 
+                import_id = cur.fetchone()[0]
                 inserted = 0
 
-                for index, candle in enumerate(candles):
+                for candle in candles:
 
                     candle_time = datetime.fromtimestamp(
                         float(candle["time"]),
@@ -159,7 +125,6 @@ def save_historical_import(
                     cur.execute(
                         """
                         INSERT INTO public.historical_candles (
-                            id,
                             symbol,
                             timeframe,
                             candle_time,
@@ -173,8 +138,7 @@ def save_historical_import(
                             import_id
                         )
                         VALUES (
-                            %s, %s, %s, %s,
-                            %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
                             NULL, NULL, %s, %s
                         )
                         ON CONFLICT (
@@ -186,7 +150,6 @@ def save_historical_import(
                         DO NOTHING
                         """,
                         (
-                            next_candle_id + index,
                             symbol,
                             timeframe,
                             candle_time,
@@ -203,10 +166,8 @@ def save_historical_import(
 
                 if rows_valid == 0:
                     status = "failed"
-
                 elif inserted == rows_valid:
                     status = "imported"
-
                 else:
                     status = "partial"
 
@@ -221,10 +182,7 @@ def save_historical_import(
                     """,
                     (
                         status,
-                        (
-                            f"Inserted {inserted} "
-                            f"of {rows_valid} validated rows"
-                        ),
+                        f"Inserted {inserted} of {rows_valid} validated rows",
                         import_id,
                     ),
                 )
@@ -241,21 +199,17 @@ def save_historical_import(
             "duplicates": duplicates,
             "possible_gaps": possible_gaps,
             "first_candle_at": (
-                first_time.isoformat()
-                if first_time else None
+                first_time.isoformat() if first_time else None
             ),
             "last_candle_at": (
-                last_time.isoformat()
-                if last_time else None
+                last_time.isoformat() if last_time else None
             ),
         }
 
     except Exception as exc:
-
         logger.exception(
             "Historical storage error: type=%s sqlstate=%s",
             type(exc).__name__,
             getattr(exc, "sqlstate", None),
         )
-
         raise
