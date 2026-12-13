@@ -1,10 +1,10 @@
+
 import os
-import secretsimport os
+import secrets
 import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -68,8 +68,6 @@ async def receive_webhook(token: str, request: Request):
 def home():
     return FileResponse(BASE_DIR / "index.html")
 
-app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
-
 @app.get("/api/goldprice-test")
 async def goldprice_test():
     api_key = os.getenv("GOLDPRICE_API_KEY")
@@ -93,7 +91,7 @@ async def goldprice_test():
         return {
             "status": "ok" if response.status_code == 200 else "error",
             "http_status": response.status_code,
-            "response": response.json() if response.status_code == 200 else None,
+            "key_present": True,
             "message": "GoldPrice API connection test"
         }
 
@@ -103,3 +101,4 @@ async def goldprice_test():
             "message": type(error).__name__
         }
 
+app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
