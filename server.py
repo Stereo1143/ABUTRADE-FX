@@ -609,7 +609,62 @@ async def historical_data_import(payload: dict):
             status_code=500,
             detail="Historical data import failed",
         )
+# --------------------------------------------------
+# HISTORICAL DATA IMPORT
+# --------------------------------------------------
 
+@app.post("/api/historical-data/import")
+async def historical_data_import(payload: dict):
+
+    csv_content = payload.get("csv")
+    symbol = payload.get("symbol", "XAUUSD")
+    timeframe = payload.get("timeframe", "15m")
+    file_name = payload.get("file_name")
+
+    if not isinstance(csv_content, str):
+        raise HTTPException(
+            status_code=400,
+            detail="CSV text required",
+        )
+
+    if len(csv_content) > MAX_CSV_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail="CSV file too large",
+        )
+
+    try:
+        result = validate_csv(csv_content)
+
+        saved = save_historical_import(
+            symbol=symbol,
+            timeframe=timeframe,
+            candles=result["candles"],
+            rows_invalid=result["rows_invalid"],
+            duplicates=result["duplicates"],
+            possible_gaps=result["possible_gaps"],
+            file_name=file_name,
+        )
+
+        return saved
+
+    except HistoricalDataError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Historical data import failed",
+        )
 # --------------------------------------------------
 # STATIC WEBSITE
 # MUST BE LAST
