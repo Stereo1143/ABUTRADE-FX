@@ -2,13 +2,13 @@ import asyncio
 import os
 import math
 import secrets
+from indicator_engine import analyze_market
 from datetime import datetime, timezone
 from data_sources import fetch_ohlc, DataSourceError
 from contextlib import asynccontextmanager
 from signalr_client import start_signalr, signalr_state, latest_tick, latest_candles
 from pathlib import Path
 from typing import Any
-
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -195,6 +195,28 @@ async def receive_webhook(token: str, request: Request):
         "candles_stored": candle_count,
         "received_at": cleaned["received_at"]
     }
+app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
+
+@app.get("/api/indicators")
+async def indicators(
+    symbol: str = "XAUUSD",
+    interval: str = "15m",
+):
+    try:
+        data = await fetch_ohlc(
+            symbol=symbol,
+            interval=interval,
+            limit=200,
+        )
+
+        result = analyze_market(data)
+        return result
+
+    except DataSourceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        )
 
 @app.get("/api/forecast")
 async def forecast(
