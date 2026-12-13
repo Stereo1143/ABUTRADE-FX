@@ -1,17 +1,25 @@
+
 import asyncio
 import os
 import math
 import secrets
-from indicator_engine import analyze_market
 from datetime import datetime, timezone
-from data_sources import fetch_ohlc, DataSourceError
 from contextlib import asynccontextmanager
-from signalr_client import start_signalr, signalr_state, latest_tick, latest_candles
 from pathlib import Path
 from typing import Any
+
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+
+from data_sources import fetch_ohlc, DataSourceError
+from indicator_engine import analyze_market
+from signalr_client import (
+    start_signalr,
+    signalr_state,
+    latest_tick,
+    latest_candles,
+)
+
 
 BASE_DIR = Path(__file__).resolve().parent
 WEBHOOK_TOKEN = os.getenv("ABUTRADE_WEBHOOK_TOKEN", "")
@@ -38,17 +46,23 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ABUTRADE FX API",
-    version="3.1.0",
+    version="3.2.0",
     lifespan=lifespan,
 )
 
 
-
 def check_token(token: str):
     if not WEBHOOK_TOKEN:
-        raise HTTPException(503, "Webhook token is not configured")
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook token is not configured",
+        )
+
     if not secrets.compare_digest(token, WEBHOOK_TOKEN):
-        raise HTTPException(403, "Invalid token")
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid token",
+        )
 
 
 def clean_candle(data: dict):
@@ -59,7 +73,7 @@ def clean_candle(data: dict):
             "high": float(data["high"]),
             "low": float(data["low"]),
             "close": float(data["close"]),
-            "volume": float(data.get("volume", 0))
+            "volume": float(data.get("volume", 0)),
         }
     except (KeyError, TypeError, ValueError):
         raise HTTPException(400, "Invalid OHLCV fields")
@@ -68,8 +82,12 @@ def clean_candle(data: dict):
         raise HTTPException(400, "Non-finite candle value")
 
     if (
-        item["high"] < max(item["open"], item["close"], item["low"])
-        or item["low"] > min(item["open"], item["close"], item["high"])
+        item["high"] < max(
+            item["open"], item["close"], item["low"]
+        )
+        or item["low"] > min(
+            item["open"], item["close"], item["high"]
+        )
         or item["volume"] < 0
     ):
         raise HTTPException(400, "Invalid OHLCV range")
@@ -77,11 +95,14 @@ def clean_candle(data: dict):
     return item
 
 
-def store_candle(symbol: str, timeframe: str, candle: dict):
+def store_candle(
+    symbol: str,
+    timeframe: str,
+    candle: dict,
+):
     key = f"{symbol}:{timeframe}"
     candles = market_candles.setdefault(key, [])
 
-    # Update the candle if the same timestamp arrives again.
     if candles and candles[-1]["time"] == candle["time"]:
         candles[-1] = candle
     else:
@@ -90,6 +111,16 @@ def store_candle(symbol: str, timeframe: str, candle: dict):
     market_candles[key] = candles[-MAX_CANDLES:]
     return len(market_candles[key])
 
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "project": "ABUTRADE FX",
+        "version": "3.2.0",
+    }
+
+
 @app.get("/api/data-source")
 async def data_source(
     symbol: str = "XAUUSD",
@@ -97,16 +128,18 @@ async def data_source(
     limit: int = 200,
 ):
     try:
-        result = await fetch_ohlc(
+        return await fetch_ohlc(
             symbol=symbol,
             interval=interval,
             limit=limit,
         )
-        return result
-
     except DataSourceError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
- 
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        )
+
+
 @app.get("/api/signalr")
 def signalr_status():
     return {
@@ -114,39 +147,47 @@ def signalr_status():
         "symbol": "XAUUSD",
         "latest_tick": latest_tick,
         "latest_candles": latest_candles,
-        "timeframes": ["1m", "5m", "15m", "30m", "1h", "4h"],
-        "note": "Educational market data diagnostics only."
-    }
-       
-@app.get("/api/health")
-def health():
-    return {
-        "status": "ok",
-        "project": "ABUTRADE FX",
-        "version": "3.0.0"
+        "timeframes": [
+            "1m", "5m", "15m", "30m", "1h", "4h"
+        ],
+        "note": "Educational market data diagnostics only.",
     }
 
 
 @app.get("/api/market-state")
 def market_state():
     if not latest_state:
-        return {"status": "waiting", "received_at": None}
+        return {
+            "status": "waiting",
+            "received_at": None,
+        }
+
     return latest_state
 
 
 @app.get("/api/candles")
-def get_candles(symbol: str = "XAUUSD", timeframe: str = "15"):
-    candles = market_candles.get(f"{symbol}:{timeframe}", [])
+def get_candles(
+    symbol: str = "XAUUSD",
+    timeframe: str = "15",
+):
+    candles = market_candles.get(
+        f"{symbol}:{timeframe}",
+        [],
+    )
+
     return {
         "symbol": symbol,
         "timeframe": timeframe,
         "count": len(candles),
-        "candles": candles
+        "candles": candles,
     }
 
 
 @app.post("/webhook/{token}")
-async def receive_webhook(token: str, request: Request):
+async def receive_webhook(
+    token: str,
+    request: Request,
+):
     check_token(token)
 
     try:
@@ -167,22 +208,36 @@ async def receive_webhook(token: str, request: Request):
         raise HTTPException(400, "Invalid timeframe")
 
     allowed = {
-        "symbol", "timeframe", "trend_h1", "trend_m15",
-        "structure", "liquidity"
+        "symbol",
+        "timeframe",
+        "trend_h1",
+        "trend_m15",
+        "structure",
+        "liquidity",
     }
 
-    cleaned = {k: payload[k] for k in allowed if k in payload}
-    cleaned["received_at"] = datetime.now(timezone.utc).isoformat()
+    cleaned = {
+        key: payload[key]
+        for key in allowed
+        if key in payload
+    }
+
+    cleaned["received_at"] = (
+        datetime.now(timezone.utc).isoformat()
+    )
 
     candle_count = None
 
-    # Store a candle when OHLCV fields are present.
-    if all(k in payload for k in ("time", "open", "high", "low", "close")):
+    if all(
+        key in payload
+        for key in ("time", "open", "high", "low", "close")
+    ):
         candle = clean_candle(payload)
+
         candle_count = store_candle(
             symbol.strip(),
             timeframe.strip(),
-            candle
+            candle,
         )
 
     latest_state.clear()
@@ -193,29 +248,9 @@ async def receive_webhook(token: str, request: Request):
         "symbol": symbol,
         "timeframe": timeframe,
         "candles_stored": candle_count,
-        "received_at": cleaned["received_at"]
+        "received_at": cleaned["received_at"],
     }
-    @app.get("/api/indicators")
-async def indicators(
-    symbol: str = "XAUUSD",
-    interval: str = "15m",
-):
-    try:
-        data = await fetch_ohlc(
-            symbol=symbol,
-            interval=interval,
-            limit=200,
-        )
-        return analyze_market(data)
-    except DataSourceError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=str(exc),
-        )
 
-
-app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
-app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
 
 @app.get("/api/indicators")
 async def indicators(
@@ -229,14 +264,14 @@ async def indicators(
             limit=200,
         )
 
-        result = analyze_market(data)
-        return result
+        return analyze_market(data)
 
     except DataSourceError as exc:
         raise HTTPException(
             status_code=502,
             detail=str(exc),
         )
+
 
 @app.get("/api/forecast")
 async def forecast(
@@ -257,7 +292,7 @@ async def forecast(
     if interval is None:
         raise HTTPException(
             status_code=400,
-            detail="Unsupported timeframe"
+            detail="Unsupported timeframe",
         )
 
     try:
@@ -269,7 +304,7 @@ async def forecast(
     except DataSourceError as exc:
         raise HTTPException(
             status_code=502,
-            detail=str(exc)
+            detail=str(exc),
         )
 
     candles_count = data["count"]
@@ -308,14 +343,19 @@ async def forecast(
             "liquidity": "awaiting_validation",
             "momentum": "awaiting_validation",
             "volatility": "awaiting_validation",
-            "machine_learning": "not_trained"
+            "machine_learning": "not_trained",
         },
         "scenarios": None,
         "note": (
             "Educational data status only. "
             "No validated forecast or trading signal."
-        )
+        ),
     }
 
 
-app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
+# Static website must be mounted after all API routes.
+app.mount(
+    "/",
+    StaticFiles(directory=BASE_DIR, html=True),
+    name="site",
+)
