@@ -862,6 +862,17 @@ def historical_data_read(
             detail="Historical data read failed. Check Render logs.",
         )
 
+@app.get("/api/historical-data/statistics")
+def historical_data_statistics():
+    try:
+        statistics = get_historical_statistics()
+        return statistics
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Historical statistics error: {str(error)}"
+        )
 
 # --------------------------------------------------
 # HISTORICAL DATA QUALITY
