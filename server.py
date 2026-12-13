@@ -1,9 +1,11 @@
-
+import asyncio
 import os
 import math
 import secrets
 from datetime import datetime, timezone
 from data_sources import fetch_ohlc, DataSourceError
+from contextlib import asynccontextmanager
+from signalr_client import start_signalr, signalr_state, latest_tick, latest_candles
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +21,27 @@ market_candles: dict[str, list[dict[str, float]]] = {}
 
 MAX_CANDLES = 2000
 
-app = FastAPI(title="ABUTRADE FX API", version="3.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    signalr_task = asyncio.create_task(start_signalr())
+
+    try:
+        yield
+    finally:
+        signalr_task.cancel()
+        try:
+            await signalr_task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(
+    title="ABUTRADE FX API",
+    version="3.1.0",
+    lifespan=lifespan,
+)
+
 
 
 def check_token(token: str):
