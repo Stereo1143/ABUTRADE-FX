@@ -4,21 +4,27 @@ from typing import Any
 
 
 def check_timestamp(value: Any) -> dict:
-    if not value:
+    if value is None:
         return {
             "status": "unknown",
             "age_seconds": None,
         }
 
     try:
-        timestamp = datetime.fromisoformat(
-            str(value).replace("Z", "+00:00")
-        )
-
-        if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(
-                tzinfo=timezone.utc
+        if isinstance(value, (int, float)):
+            timestamp = datetime.fromtimestamp(
+                value,
+                tz=timezone.utc,
             )
+        else:
+            timestamp = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")
+            )
+
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(
+                    tzinfo=timezone.utc
+                )
 
         age = (
             datetime.now(timezone.utc) - timestamp
@@ -36,7 +42,7 @@ def check_timestamp(value: Any) -> dict:
             "age_seconds": round(age),
         }
 
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return {
             "status": "invalid",
             "age_seconds": None,
@@ -56,6 +62,11 @@ def build_data_health(
         goldprice.get("computed_at")
     )
 
+    biquote_ok = (
+        biquote_time["status"] == "fresh"
+        and biquote.get("analysis_allowed") is True
+    )
+
     return {
         "project": "ABUTRADE FX",
         "module": "DATA HEALTH",
@@ -69,7 +80,6 @@ def build_data_health(
                 "age_seconds": biquote_time["age_seconds"],
                 "candles": biquote.get("count", 0),
             },
-
             "GoldPrice.dev": {
                 "status": goldprice_time["status"],
                 "age_seconds": goldprice_time["age_seconds"],
@@ -77,10 +87,7 @@ def build_data_health(
             },
         },
 
-        "analysis_allowed": (
-            biquote_time["status"] == "fresh"
-            and biquote.get("analysis_allowed") is True
-        ),
+        "analysis_allowed": biquote_ok,
 
         "note": (
             "Educational data quality monitoring. "
