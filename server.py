@@ -24,6 +24,7 @@ from historical_data_lab import (
 from historical_storage import (
     save_historical_import,
     get_historical_candles,
+    get_historical_statistics,
 )
 from indicator_engine import analyze_market
 from signalr_client import (
