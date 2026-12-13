@@ -1,5 +1,6 @@
 
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -31,9 +32,7 @@ def get_connection():
     database_url = os.getenv("DATABASE_URL")
 
     if not database_url:
-        raise RuntimeError(
-            "DATABASE_URL is not configured"
-        )
+        raise RuntimeError("DATABASE_URL is not configured")
 
     return psycopg.connect(
         database_url,
@@ -56,13 +55,97 @@ def validate_symbol_timeframe(symbol, timeframe):
     symbol = symbol.strip().upper()
     timeframe = timeframe.strip()
 
-    if not symbol:
-        raise ValueError("Symbol is required")
+    if not symbol or len(symbol) > 32:
+        raise ValueError("Invalid symbol")
 
     if timeframe not in ALLOWED_TIMEFRAMES:
         raise ValueError("Unsupported timeframe")
 
     return symbol, timeframe
+
+
+def validate_non_negative_integer(name, value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 0
+    ):
+        raise ValueError(
+            f"{name} must be a non-negative integer"
+        )
+
+
+def candle_to_database_row(symbol, timeframe, candle, source, import_id):
+    if not isinstance(candle, dict):
+        raise ValueError("Invalid candle")
+
+    try:
+        timestamp = float(candle["time"])
+        open_price = float(candle["open"])
+        high_price = float(candle["high"])
+        low_price = float(candle["low"])
+        close_price = float(candle["close"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ValueError("Invalid candle OHLC fields")
+
+    values = [
+        timestamp,
+        open_price,
+        high_price,
+        low_price,
+        close_price,
+    ]
+
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Candle contains non-finite values")
+
+    if timestamp <= 0:
+        raise ValueError("Invalid candle timestamp")
+
+    if (
+        high_price < max(open_price, close_price, low_price)
+        or low_price > min(open_price, close_price, high_price)
+    ):
+        raise ValueError("Invalid candle OHLC range")
+
+    volume = candle.get("volume")
+    tick_volume = candle.get("tick_volume")
+
+    if volume is not None:
+        try:
+            volume = float(volume)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Invalid candle volume")
+
+        if not math.isfinite(volume) or volume < 0:
+            raise ValueError("Invalid candle volume")
+
+    if tick_volume is not None:
+        if (
+            isinstance(tick_volume, bool)
+            or not isinstance(tick_volume, int)
+            or tick_volume < 0
+        ):
+            raise ValueError("Invalid tick_volume")
+
+    candle_time = datetime.fromtimestamp(
+        timestamp,
+        tz=timezone.utc,
+    )
+
+    return (
+        symbol,
+        timeframe,
+        candle_time,
+        open_price,
+        high_price,
+        low_price,
+        close_price,
+        volume,
+        tick_volume,
+        source,
+        import_id,
+    )
 
 
 def serialize_datetime(value):
@@ -73,14 +156,35 @@ def serialize_datetime(value):
 
 
 def serialize_row(row):
-    return {
-        key: (
-            serialize_datetime(value)
-            if isinstance(value, datetime)
-            else value
-        )
-        for key, value in row.items()
-    }
+    result = {}
+
+    for key, value in row.items():
+        if isinstance(value, datetime):
+            result[key] = serialize_datetime(value)
+        elif hasattr(value, "item"):
+            result[key] = value.item()
+        else:
+            result[key] = value
+
+    return result
+
+
+def build_filter_clause(symbol=None, timeframe=None):
+    conditions = []
+    params = []
+
+    if symbol is not None:
+        conditions.append("symbol = %s")
+        params.append(symbol)
+
+    if timeframe is not None:
+        conditions.append("timeframe = %s")
+        params.append(timeframe)
+
+    if not conditions:
+        return "", []
+
+    return "WHERE " + " AND ".join(conditions), params
 
 
 # --------------------------------------------------
@@ -96,7 +200,6 @@ def save_historical_import(
     possible_gaps: int = 0,
     file_name: str | None = None,
 ):
-
     symbol, timeframe = validate_symbol_timeframe(
         symbol,
         timeframe,
@@ -105,48 +208,43 @@ def save_historical_import(
     if not isinstance(candles, list):
         raise ValueError("Candles must be a list")
 
-    for name, value in {
-        "rows_invalid": rows_invalid,
-        "duplicates": duplicates,
-        "possible_gaps": possible_gaps,
-    }.items():
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int)
-            or value < 0
-        ):
-            raise ValueError(
-                f"{name} must be a non-negative integer"
-            )
+    validate_non_negative_integer("rows_invalid", rows_invalid)
+    validate_non_negative_integer("duplicates", duplicates)
+    validate_non_negative_integer("possible_gaps", possible_gaps)
+
+    if file_name is not None and not isinstance(file_name, str):
+        raise ValueError("Invalid file_name")
 
     source = "user_uploaded_csv"
 
-    timestamps = []
+    # Validate every row before opening the transaction.
+    prepared_rows = [
+        candle_to_database_row(
+            symbol=symbol,
+            timeframe=timeframe,
+            candle=candle,
+            source=source,
+            import_id=None,
+        )
+        for candle in candles
+    ]
 
-    for candle in candles:
-        if not isinstance(candle, dict):
-            raise ValueError("Invalid candle")
-
-        try:
-            timestamp = datetime.fromtimestamp(
-                float(candle["time"]),
-                tz=timezone.utc,
-            )
-        except (KeyError, TypeError, ValueError, OverflowError):
-            raise ValueError("Invalid candle timestamp")
-
-        timestamps.append(timestamp)
+    timestamps = [
+        row[2]
+        for row in prepared_rows
+    ]
 
     first_time = min(timestamps) if timestamps else None
     last_time = max(timestamps) if timestamps else None
 
-    rows_valid = len(candles)
+    rows_valid = len(prepared_rows)
     rows_total = rows_valid + rows_invalid + duplicates
 
     try:
         with get_connection() as conn:
             with conn.cursor() as cur:
 
+                # Serialize imports to keep import metadata consistent.
                 cur.execute(
                     "SELECT pg_advisory_xact_lock(73421901)"
                 )
@@ -191,54 +289,46 @@ def save_historical_import(
                 )
 
                 import_id = cur.fetchone()["id"]
-                inserted = 0
 
-                for candle in candles:
-                    cur.execute(
-                        """
-                        INSERT INTO public.historical_candles (
-                            symbol,
-                            timeframe,
-                            candle_time,
-                            open,
-                            high,
-                            low,
-                            close,
-                            volume,
-                            tick_volume,
-                            source,
-                            import_id
-                        )
-                        VALUES (
-                            %s, %s, %s, %s, %s, %s, %s,
-                            NULL, NULL, %s, %s
-                        )
-                        ON CONFLICT (
-                            symbol,
-                            timeframe,
-                            candle_time,
-                            source
-                        )
-                        DO NOTHING
-                        """,
-                        (
-                            symbol,
-                            timeframe,
-                            datetime.fromtimestamp(
-                                float(candle["time"]),
-                                tz=timezone.utc,
-                            ),
-                            candle["open"],
-                            candle["high"],
-                            candle["low"],
-                            candle["close"],
-                            source,
-                            import_id,
-                        ),
+                insert_query = """
+                    INSERT INTO public.historical_candles (
+                        symbol,
+                        timeframe,
+                        candle_time,
+                        open,
+                        high,
+                        low,
+                        close,
+                        volume,
+                        tick_volume,
+                        source,
+                        import_id
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s
+                    )
+                    ON CONFLICT (
+                        symbol,
+                        timeframe,
+                        candle_time,
+                        source
+                    )
+                    DO NOTHING
+                """
+
+                rows_to_insert = [
+                    row[:9] + (source, import_id)
+                    for row in prepared_rows
+                ]
+
+                if rows_to_insert:
+                    cur.executemany(
+                        insert_query,
+                        rows_to_insert,
                     )
 
-                    inserted += cur.rowcount
-
+                inserted = max(cur.rowcount, 0)
                 actual_duplicates = rows_valid - inserted
 
                 if rows_valid == 0:
@@ -281,17 +371,15 @@ def save_historical_import(
             "duplicates": duplicates + actual_duplicates,
             "possible_gaps": possible_gaps,
             "first_candle_at": (
-                first_time.isoformat()
-                if first_time else None
+                first_time.isoformat() if first_time else None
             ),
             "last_candle_at": (
-                last_time.isoformat()
-                if last_time else None
+                last_time.isoformat() if last_time else None
             ),
         }
 
     except Exception:
-        logger.exception("Historical storage error")
+        logger.exception("Historical storage import failed")
         raise
 
 
@@ -306,7 +394,6 @@ def get_historical_candles(
     start: datetime | None = None,
     end: datetime | None = None,
 ):
-
     symbol, timeframe = validate_symbol_timeframe(
         symbol,
         timeframe,
@@ -317,14 +404,10 @@ def get_historical_candles(
         or not isinstance(limit, int)
         or not 1 <= limit <= 10000
     ):
-        raise ValueError(
-            "Limit must be between 1 and 10000"
-        )
+        raise ValueError("Limit must be between 1 and 10000")
 
     if start and end and start > end:
-        raise ValueError(
-            "Start must be earlier than end"
-        )
+        raise ValueError("Start must be earlier than end")
 
     conditions = [
         "symbol = %s",
@@ -359,7 +442,7 @@ def get_historical_candles(
             import_id
         FROM public.historical_candles
         WHERE {" AND ".join(conditions)}
-        ORDER BY candle_time DESC
+        ORDER BY candle_time DESC, id DESC
         LIMIT %s
     """
 
@@ -403,7 +486,6 @@ def get_historical_candles(
 # --------------------------------------------------
 
 def get_historical_statistics():
-
     try:
         with get_connection() as conn:
             with conn.cursor() as cur:
@@ -479,7 +561,8 @@ def get_historical_statistics():
                         COUNT(*) AS imports_total,
                         COALESCE(SUM(rows_total), 0) AS rows_total,
                         COALESCE(SUM(rows_valid), 0) AS rows_valid,
-                        COALESCE(SUM(rows_invalid), 0) AS rows_invalid
+                        COALESCE(SUM(rows_invalid), 0) AS rows_invalid,
+                        COALESCE(SUM(duplicates), 0) AS duplicates
                     FROM public.historical_imports
                     GROUP BY status
                     ORDER BY status
@@ -500,9 +583,9 @@ def get_historical_statistics():
                 for row in symbol_rows
             ],
             "imports": {
-                **dict(imports_overall),
+                **serialize_row(imports_overall),
                 "by_status": [
-                    dict(row)
+                    serialize_row(row)
                     for row in import_status_rows
                 ],
             },
@@ -525,38 +608,29 @@ def get_historical_quality(
     symbol: str | None = None,
     timeframe: str | None = None,
 ):
-
     if symbol is not None:
-        if not isinstance(symbol, str) or not symbol.strip():
+        if not isinstance(symbol, str):
             raise ValueError("Invalid symbol")
+
         symbol = symbol.strip().upper()
+
+        if not symbol or len(symbol) > 32:
+            raise ValueError("Invalid symbol")
 
     if timeframe is not None:
         if timeframe not in ALLOWED_TIMEFRAMES:
             raise ValueError("Unsupported timeframe")
 
-    conditions = []
-    params = []
-
-    if symbol:
-        conditions.append("symbol = %s")
-        params.append(symbol)
-
-    if timeframe:
-        conditions.append("timeframe = %s")
-        params.append(timeframe)
-
-    where_clause = (
-        "WHERE " + " AND ".join(conditions)
-        if conditions else ""
+    where_clause, params = build_filter_clause(
+        symbol=symbol,
+        timeframe=timeframe,
     )
 
     try:
         with get_connection() as conn:
             with conn.cursor() as cur:
 
-                # General data statistics
-
+                # General statistics and OHLC validation.
                 cur.execute(
                     f"""
                     SELECT
@@ -567,6 +641,10 @@ def get_historical_quality(
                                 high < GREATEST(open, close, low)
                                 OR low > LEAST(open, close, high)
                                 OR high < low
+                                OR open < low
+                                OR open > high
+                                OR close < low
+                                OR close > high
                         ) AS invalid_ohlc,
 
                         COUNT(*) FILTER (
@@ -587,32 +665,27 @@ def get_historical_quality(
                 )
                 stats = cur.fetchone()
 
-                # Duplicate timestamps
-
+                # Duplicate records are checked within the same source.
                 cur.execute(
                     f"""
                     SELECT
                         COUNT(*) AS duplicate_groups,
-                        COALESCE(
-                            SUM(record_count - 1),
-                            0
-                        ) AS duplicate_records
-
+                        COALESCE(SUM(record_count - 1), 0)
+                            AS duplicate_records
                     FROM (
                         SELECT
                             symbol,
                             timeframe,
+                            source,
                             candle_time,
                             COUNT(*) AS record_count
-
                         FROM public.historical_candles
                         {where_clause}
-
                         GROUP BY
                             symbol,
                             timeframe,
+                            source,
                             candle_time
-
                         HAVING COUNT(*) > 1
                     ) duplicates
                     """,
@@ -620,18 +693,21 @@ def get_historical_quality(
                 )
                 duplicate_stats = cur.fetchone()
 
-                # Missing time intervals
-
+                # Gaps are calculated separately for every source.
                 cur.execute(
                     f"""
                     WITH ordered AS (
                         SELECT
                             symbol,
                             timeframe,
+                            source,
                             candle_time,
 
                             LAG(candle_time) OVER (
-                                PARTITION BY symbol, timeframe
+                                PARTITION BY
+                                    symbol,
+                                    timeframe,
+                                    source
                                 ORDER BY candle_time
                             ) AS previous_time
 
@@ -650,52 +726,42 @@ def get_historical_quality(
 
                         FROM ordered
                         WHERE previous_time IS NOT NULL
+                    ),
+
+                    calculated AS (
+                        SELECT
+                            gap_seconds,
+                            CASE timeframe
+                                WHEN '1m' THEN 60
+                                WHEN '5m' THEN 300
+                                WHEN '15m' THEN 900
+                                WHEN '30m' THEN 1800
+                                WHEN '1h' THEN 3600
+                                WHEN '4h' THEN 14400
+                            END AS interval_seconds
+                        FROM gaps
                     )
 
                     SELECT
                         COUNT(*) FILTER (
-                            WHERE gap_seconds >
-                                CASE timeframe
-                                    WHEN '1m' THEN 60
-                                    WHEN '5m' THEN 300
-                                    WHEN '15m' THEN 900
-                                    WHEN '30m' THEN 1800
-                                    WHEN '1h' THEN 3600
-                                    WHEN '4h' THEN 14400
-                                END
+                            WHERE gap_seconds > interval_seconds
                         ) AS gap_count,
 
                         COALESCE(
                             SUM(
                                 GREATEST(
                                     FLOOR(
-                                        gap_seconds /
-                                        CASE timeframe
-                                            WHEN '1m' THEN 60
-                                            WHEN '5m' THEN 300
-                                            WHEN '15m' THEN 900
-                                            WHEN '30m' THEN 1800
-                                            WHEN '1h' THEN 3600
-                                            WHEN '4h' THEN 14400
-                                        END
+                                        gap_seconds / interval_seconds
                                     ) - 1,
                                     1
                                 )
                             ) FILTER (
-                                WHERE gap_seconds >
-                                    CASE timeframe
-                                        WHEN '1m' THEN 60
-                                        WHEN '5m' THEN 300
-                                        WHEN '15m' THEN 900
-                                        WHEN '30m' THEN 1800
-                                        WHEN '1h' THEN 3600
-                                        WHEN '4h' THEN 14400
-                                    END
+                                WHERE gap_seconds > interval_seconds
                             ),
                             0
                         ) AS missing_intervals
 
-                    FROM gaps
+                    FROM calculated
                     """,
                     params,
                 )
@@ -703,26 +769,22 @@ def get_historical_quality(
 
         candles_total = int(stats["candles_total"])
         invalid_ohlc = int(stats["invalid_ohlc"])
-        duplicate_groups = int(
-            duplicate_stats["duplicate_groups"]
-        )
-        duplicate_records = int(
-            duplicate_stats["duplicate_records"]
-        )
+        duplicate_groups = int(duplicate_stats["duplicate_groups"])
+        duplicate_records = int(duplicate_stats["duplicate_records"])
         gap_count = int(gap_stats["gap_count"])
-        missing_intervals = int(
-            gap_stats["missing_intervals"]
-        )
+        missing_intervals = int(gap_stats["missing_intervals"])
         missing_volume = int(stats["missing_volume"])
-        missing_tick_volume = int(
-            stats["missing_tick_volume"]
-        )
+        missing_tick_volume = int(stats["missing_tick_volume"])
 
         if candles_total == 0:
             quality_status = "empty"
         elif invalid_ohlc > 0 or duplicate_records > 0:
             quality_status = "warning"
-        elif gap_count > 0 or missing_volume > 0:
+        elif (
+            gap_count > 0
+            or missing_volume > 0
+            or missing_tick_volume > 0
+        ):
             quality_status = "incomplete"
         else:
             quality_status = "good"
@@ -730,17 +792,13 @@ def get_historical_quality(
         return {
             "status": "ok",
             "quality_status": quality_status,
-
             "filters": {
                 "symbol": symbol,
                 "timeframe": timeframe,
             },
-
             "statistics": {
                 "candles_total": candles_total,
-                "candles_valid": (
-                    candles_total - invalid_ohlc
-                ),
+                "candles_valid": candles_total - invalid_ohlc,
                 "invalid_ohlc": invalid_ohlc,
                 "duplicate_groups": duplicate_groups,
                 "duplicate_records": duplicate_records,
@@ -749,7 +807,6 @@ def get_historical_quality(
                 "missing_volume": missing_volume,
                 "missing_tick_volume": missing_tick_volume,
             },
-
             "period": {
                 "first_candle": (
                     int(stats["first_candle"].timestamp())
@@ -760,15 +817,13 @@ def get_historical_quality(
                     if stats["last_candle"] else None
                 ),
             },
-
             "note": (
                 "Historical data quality diagnostics only. "
+                "Duplicate and gap checks are separated by source. "
                 "Time gaps may include legitimate market closures."
             ),
         }
 
     except Exception:
-        logger.exception(
-            "Historical quality diagnostics failed"
-        )
+        logger.exception("Historical quality diagnostics failed")
         raise
