@@ -41,7 +41,6 @@ async def start_signalr():
         retry_multiplier=2,
     )
 
-   
     async def on_open():
         signalr_state.update({
             "status": "connected",
@@ -59,22 +58,22 @@ async def start_signalr():
             for interval in INTERVALS:
                 logger.info(
                     "Sending candle subscription: %s",
-                    interval
+                    interval,
                 )
+
                 await client.send(
                     "SubscribeCandles",
-                    [["XAUUSD"], interval]
+                    [["XAUUSD"], interval],
                 )
+
                 logger.info(
                     "Candle subscription request sent: %s",
-                    interval
+                    interval,
                 )
 
         except Exception as error:
             signalr_state["error"] = str(error)
             logger.exception("Subscription request failed")
-
-            )
 
     async def on_close():
         signalr_state.update({
