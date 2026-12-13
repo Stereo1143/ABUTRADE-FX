@@ -1,23 +1,24 @@
 
 import asyncio
-import os
 import math
+import os
 import secrets
-from data_health import build_data_health
-from historical_data_lab import (
-    validate_csv,
-    HistoricalDataError,
-)
-from goldprice_source import fetch_gold_price, GoldPriceError
-from datetime import datetime, timezone
+
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from goldprice_source import fetch_gold_price, GoldPriceError
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
 from data_sources import fetch_ohlc, DataSourceError
+from data_health import build_data_health
+from goldprice_source import fetch_gold_price, GoldPriceError
+from historical_data_lab import (
+    validate_csv,
+    HistoricalDataError,
+)
 from indicator_engine import analyze_market
 from signalr_client import (
     start_signalr,
@@ -34,7 +35,12 @@ latest_state: dict[str, Any] = {}
 market_candles: dict[str, list[dict[str, float]]] = {}
 
 MAX_CANDLES = 2000
+MAX_CSV_CHARS = 5_000_000
 
+
+# --------------------------------------------------
+# APPLICATION LIFESPAN
+# --------------------------------------------------
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,6 +50,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         signalr_task.cancel()
+
         try:
             await signalr_task
         except asyncio.CancelledError:
@@ -52,10 +59,14 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ABUTRADE FX API",
-    version="3.2.0",
+    version="3.3.0",
     lifespan=lifespan,
 )
 
+
+# --------------------------------------------------
+# WEBHOOK HELPERS
+# --------------------------------------------------
 
 def check_token(token: str):
     if not WEBHOOK_TOKEN:
@@ -82,21 +93,34 @@ def clean_candle(data: dict):
             "volume": float(data.get("volume", 0)),
         }
     except (KeyError, TypeError, ValueError):
-        raise HTTPException(400, "Invalid OHLCV fields")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid OHLCV fields",
+        )
 
     if not all(math.isfinite(v) for v in item.values()):
-        raise HTTPException(400, "Non-finite candle value")
+        raise HTTPException(
+            status_code=400,
+            detail="Non-finite candle value",
+        )
 
     if (
         item["high"] < max(
-            item["open"], item["close"], item["low"]
+            item["open"],
+            item["close"],
+            item["low"],
         )
         or item["low"] > min(
-            item["open"], item["close"], item["high"]
+            item["open"],
+            item["close"],
+            item["high"],
         )
         or item["volume"] < 0
     ):
-        raise HTTPException(400, "Invalid OHLCV range")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid OHLCV range",
+        )
 
     return item
 
@@ -115,17 +139,26 @@ def store_candle(
         candles.append(candle)
 
     market_candles[key] = candles[-MAX_CANDLES:]
+
     return len(market_candles[key])
 
+
+# --------------------------------------------------
+# HEALTH
+# --------------------------------------------------
 
 @app.get("/api/health")
 def health():
     return {
         "status": "ok",
         "project": "ABUTRADE FX",
-        "version": "3.2.0",
+        "version": "3.3.0",
     }
 
+
+# --------------------------------------------------
+# DATA SOURCE
+# --------------------------------------------------
 
 @app.get("/api/data-source")
 async def data_source(
@@ -139,12 +172,17 @@ async def data_source(
             interval=interval,
             limit=limit,
         )
+
     except DataSourceError as exc:
         raise HTTPException(
             status_code=502,
             detail=str(exc),
         )
 
+
+# --------------------------------------------------
+# SIGNALR STATUS
+# --------------------------------------------------
 
 @app.get("/api/signalr")
 def signalr_status():
@@ -154,11 +192,20 @@ def signalr_status():
         "latest_tick": latest_tick,
         "latest_candles": latest_candles,
         "timeframes": [
-            "1m", "5m", "15m", "30m", "1h", "4h"
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "4h",
         ],
         "note": "Educational market data diagnostics only.",
     }
 
+
+# --------------------------------------------------
+# MARKET STATE
+# --------------------------------------------------
 
 @app.get("/api/market-state")
 def market_state():
@@ -170,6 +217,10 @@ def market_state():
 
     return latest_state
 
+
+# --------------------------------------------------
+# STORED CANDLES
+# --------------------------------------------------
 
 @app.get("/api/candles")
 def get_candles(
@@ -189,6 +240,10 @@ def get_candles(
     }
 
 
+# --------------------------------------------------
+# WEBHOOK
+# --------------------------------------------------
+
 @app.post("/webhook/{token}")
 async def receive_webhook(
     token: str,
@@ -199,19 +254,31 @@ async def receive_webhook(
     try:
         payload = await request.json()
     except Exception:
-        raise HTTPException(400, "Invalid JSON")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid JSON",
+        )
 
     if not isinstance(payload, dict):
-        raise HTTPException(400, "JSON object required")
+        raise HTTPException(
+            status_code=400,
+            detail="JSON object required",
+        )
 
     symbol = payload.get("symbol")
     timeframe = payload.get("timeframe")
 
     if not isinstance(symbol, str) or not symbol.strip():
-        raise HTTPException(400, "Invalid symbol")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid symbol",
+        )
 
     if not isinstance(timeframe, str) or not timeframe.strip():
-        raise HTTPException(400, "Invalid timeframe")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid timeframe",
+        )
 
     allowed = {
         "symbol",
@@ -236,7 +303,13 @@ async def receive_webhook(
 
     if all(
         key in payload
-        for key in ("time", "open", "high", "low", "close")
+        for key in (
+            "time",
+            "open",
+            "high",
+            "low",
+            "close",
+        )
     ):
         candle = clean_candle(payload)
 
@@ -258,6 +331,10 @@ async def receive_webhook(
     }
 
 
+# --------------------------------------------------
+# INDICATORS
+# --------------------------------------------------
+
 @app.get("/api/indicators")
 async def indicators(
     symbol: str = "XAUUSD",
@@ -278,6 +355,10 @@ async def indicators(
             detail=str(exc),
         )
 
+
+# --------------------------------------------------
+# EDUCATIONAL FORECAST DATA STATUS
+# --------------------------------------------------
 
 @app.get("/api/forecast")
 async def forecast(
@@ -307,6 +388,7 @@ async def forecast(
             interval=interval,
             limit=200,
         )
+
     except DataSourceError as exc:
         raise HTTPException(
             status_code=502,
@@ -357,7 +439,12 @@ async def forecast(
             "No validated forecast or trading signal."
         ),
     }
-    
+
+
+# --------------------------------------------------
+# GOLDPRICE TEST
+# --------------------------------------------------
+
 @app.get("/api/goldprice-test")
 async def goldprice_test():
     try:
@@ -368,6 +455,12 @@ async def goldprice_test():
             status_code=502,
             detail=str(exc),
         )
+
+
+# --------------------------------------------------
+# DATA HEALTH
+# --------------------------------------------------
+
 @app.get("/api/data-health")
 async def data_health():
     biquote_result, goldprice_result = await asyncio.gather(
@@ -411,26 +504,61 @@ async def data_health():
     )
 
     return result
-    @app.post("/api/historical-data/validate")
+
+
+# --------------------------------------------------
+# HISTORICAL DATA LAB
+# --------------------------------------------------
+
+@app.post("/api/historical-data/validate")
 async def historical_data_validate(request: Request):
+    content_length = request.headers.get("content-length")
+
+    if content_length:
+        try:
+            if int(content_length) > MAX_CSV_CHARS:
+                raise HTTPException(
+                    status_code=413,
+                    detail="CSV request is too large",
+                )
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Content-Length",
+            )
+
     try:
         payload = await request.json()
 
-        if not isinstance(payload, dict):
-            raise HTTPException(
-                status_code=400,
-                detail="JSON object required",
-            )
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid JSON",
+        )
 
-        csv_content = payload.get("csv")
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="JSON object required",
+        )
 
-        if not isinstance(csv_content, str):
-            raise HTTPException(
-                status_code=400,
-                detail="CSV text required",
-            )
+    csv_content = payload.get("csv")
 
+    if not isinstance(csv_content, str):
+        raise HTTPException(
+            status_code=400,
+            detail="CSV text required",
+        )
+
+    if len(csv_content) > MAX_CSV_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail="CSV content is too large",
+        )
+
+    try:
         result = validate_csv(csv_content)
+        result.pop("candles", None)
 
         return result
 
@@ -440,9 +568,17 @@ async def historical_data_validate(request: Request):
             detail=str(exc),
         )
 
-# Static website must be mounted after all API routes.
+
+# --------------------------------------------------
+# STATIC WEBSITE
+# MUST BE LAST
+# --------------------------------------------------
+
 app.mount(
     "/",
-    StaticFiles(directory=BASE_DIR, html=True),
+    StaticFiles(
+        directory=BASE_DIR,
+        html=True,
+    ),
     name="site",
 )
