@@ -351,7 +351,17 @@ async def forecast(
             "No validated forecast or trading signal."
         ),
     }
+    
+@app.get("/api/goldprice-test")
+async def goldprice_test():
+    try:
+        return await fetch_gold_price()
 
+    except GoldPriceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        )
 
 # Static website must be mounted after all API routes.
 app.mount(
