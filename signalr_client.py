@@ -9,13 +9,16 @@ logger = logging.getLogger("ABUTRADE_SIGNALR")
 
 URL = "https://biquote.io/hubs/tick"
 SYMBOL = "XAUUSD"
-INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h"]
+TEST_INTERVAL = "15m"
 
 signalr_state: dict[str, Any] = {
     "status": "waiting",
     "connected": False,
+    "subscribed": False,
     "last_tick_at": None,
     "last_candle_at": None,
+    "tick_count": 0,
+    "candle_count": 0,
     "error": None,
 }
 
@@ -35,7 +38,7 @@ async def start_signalr():
     global client
 
     try:
-        logger.info("Starting BiQuote SignalR client")
+        logger.info("Starting BiQuote SignalR")
 
         client = SignalRClient(
             URL,
@@ -45,23 +48,40 @@ async def start_signalr():
         )
 
         async def on_open():
-            logger.info("ABUTRADE DEBUG: on_open called")
+            logger.info("SignalR connected")
 
             signalr_state.update({
                 "status": "connected",
                 "connected": True,
+                "subscribed": False,
                 "error": None,
             })
 
-            logger.info("BiQuote SignalR connected")
+            try:
+                await client.send("Subscribe", [[SYMBOL]])
+                logger.info("XAUUSD tick subscription sent")
 
-            # Subscription method signatures need confirmation
-            # from BiQuote documentation before sending requests.
+                await client.send(
+                    "SubscribeCandles",
+                    [[SYMBOL], TEST_INTERVAL],
+                )
+                logger.info("XAUUSD M15 candle subscription sent")
+
+                signalr_state["subscribed"] = True
+
+            except Exception as error:
+                signalr_state.update({
+                    "status": "subscription_error",
+                    "subscribed": False,
+                    "error": str(error),
+                })
+                logger.exception("Subscription failed")
 
         async def on_close():
             signalr_state.update({
                 "status": "disconnected",
                 "connected": False,
+                "subscribed": False,
             })
             logger.warning("SignalR disconnected")
 
@@ -77,7 +97,7 @@ async def start_signalr():
             data = normalize_message(message)
 
             if not isinstance(data, dict):
-                logger.warning("Unexpected tick format: %r", message)
+                logger.warning("Unexpected tick: %r", message)
                 return
 
             if data.get("symbol") != SYMBOL:
@@ -89,35 +109,38 @@ async def start_signalr():
             signalr_state["last_tick_at"] = (
                 datetime.now(timezone.utc).isoformat()
             )
+            signalr_state["tick_count"] += 1
 
-            logger.info("XAUUSD tick received")
+            logger.info(
+                "XAUUSD TICK received: bid=%s ask=%s",
+                data.get("bid"),
+                data.get("ask"),
+            )
 
         async def on_candle(message):
-            logger.info("RAW CANDLE EVENT: %r", message)
-
             data = normalize_message(message)
 
             if not isinstance(data, dict):
-                logger.warning("Unexpected candle format: %r", message)
+                logger.warning("Unexpected candle: %r", message)
                 return
 
             if data.get("symbol") != SYMBOL:
                 return
 
-            interval = data.get("interval")
-
-            if interval not in INTERVALS:
-                logger.warning("Unknown candle interval: %s", interval)
+            if data.get("interval") != TEST_INTERVAL:
                 return
 
-            latest_candles[interval] = data
+            latest_candles[TEST_INTERVAL] = data
 
             signalr_state["last_candle_at"] = (
                 datetime.now(timezone.utc).isoformat()
             )
+            signalr_state["candle_count"] += 1
 
-        async def on_subscription_state(message):
-            logger.info("BIQUOTE SUBSCRIPTION STATE: %r", message)
+            logger.info(
+                "XAUUSD M15 CANDLE received: close=%s",
+                data.get("close"),
+            )
 
         client.on_open(on_open)
         client.on_close(on_close)
@@ -125,17 +148,16 @@ async def start_signalr():
 
         client.on("ReceiveTick", on_tick)
         client.on("ReceiveCandle", on_candle)
-        client.on("ReceiveSubscriptionState", on_subscription_state)
 
         signalr_state["status"] = "connecting"
 
-        logger.info("Starting SignalR connection")
         await client.run()
 
     except Exception as error:
         signalr_state.update({
             "status": "error",
             "connected": False,
+            "subscribed": False,
             "error": str(error),
         })
         logger.exception("SignalR startup failed")
