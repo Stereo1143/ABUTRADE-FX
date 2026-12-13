@@ -5,68 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#090d14">
 <title>ABUTRADE FX | Market Intelligence</title>
-<style>
-:root{
-  --bg:#090d14;--surface:#101722;--surface2:#141e2b;--line:#243244;
-  --text:#edf3fb;--muted:#91a1b5;--gold:#d9b56d;--green:#35c98a;
-  --red:#f06d75;--blue:#69a9ff;--amber:#e9b85f;
-}
-*{box-sizing:border-box}
-body{margin:0;background:radial-gradient(ellipse at 50% -20%,#1a2a3d 0%,var(--bg) 55%);color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif}
-button{font:inherit}
-.shell{max-width:1600px;margin:auto;padding:20px}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border:1px solid var(--line);background:rgba(16,23,34,.92);border-radius:16px}
-.brand{display:flex;align-items:center;gap:12px}
-.mark{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(145deg,#f0d18b,#9b7133);color:#111;font-weight:900;letter-spacing:-1px}
-.brand-name{font-weight:850;letter-spacing:1.8px;font-size:17px}
-.brand-sub{font-size:10px;color:var(--muted);letter-spacing:2.2px;margin-top:3px}
-.top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pill,.lang-btn{border:1px solid var(--line);background:#111b28;color:var(--muted);border-radius:999px;padding:8px 12px;font-size:11px}
-.status-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);margin-right:7px;box-shadow:0 0 10px #e9b85f55}
-.lang-btn{cursor:pointer;color:var(--text)}
-.hero{display:flex;justify-content:space-between;align-items:end;gap:20px;margin:25px 2px 17px}
-.eyebrow{color:var(--gold);font-size:10px;letter-spacing:2.6px;font-weight:800}
-h1{font-size:clamp(24px,3vw,36px);margin:7px 0 5px;letter-spacing:-1px}
-.subtitle{color:var(--muted);font-size:13px}
-.market-tag{border:1px solid #735c34;background:#211c13;color:#e5c17d;padding:9px 13px;border-radius:10px;font-size:11px;white-space:nowrap}
-.ticker{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
-.metric{background:linear-gradient(145deg,var(--surface2),var(--surface));border:1px solid var(--line);border-radius:13px;padding:14px 16px;min-width:0}
-.metric-label{font-size:10px;color:var(--muted);letter-spacing:1.1px;text-transform:uppercase}
-.metric-value{font-size:20px;font-weight:750;margin-top:8px}
-.metric-note{font-size:10px;color:var(--muted);margin-top:5px}
-.layout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(310px,.9fr);gap:14px;align-items:start}
-.panel{background:rgba(16,23,34,.96);border:1px solid var(--line);border-radius:15px;overflow:hidden}
-.panel-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);gap:12px}
-.panel-title{font-size:12px;font-weight:800;letter-spacing:1.2px}
-.panel-sub{font-size:10px;color:var(--muted);margin-top:4px}
-.chart-wrap{height:590px;min-height:420px}
-.tradingview-widget-container,.tradingview-widget-container__widget{height:100%;width:100%}
-.right-col{display:grid;gap:14px}
-.section-body{padding:14px 16px}
-.big-status{border:1px solid #6b5735;background:linear-gradient(135deg,#251f15,#171b20);border-radius:12px;padding:15px}
-.big-status .kicker{font-size:10px;color:var(--gold);letter-spacing:1.5px}
-.big-status .main{font-size:20px;font-weight:800;margin:8px 0 5px}
-.big-status .desc{font-size:11px;color:var(--muted);line-height:1.5}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}
-.readout{background:#0c131d;border:1px solid #202d3d;border-radius:10px;padding:11px}
-.readout .label{font-size:9px;color:var(--muted);letter-spacing:1px;text-transform:uppercase}
-.readout .value{font-size:13px;font-weight:750;margin-top:7px}
-.neutral{color:var(--amber)}.positive{color:var(--green)}.negative{color:var(--red)}
-.tf-list{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
-.tf{background:#0c131d;border:1px solid #263447;border-radius:9px;padding:10px 4px;text-align:center}
-.tf b{display:block;font-size:11px}.tf span{display:block;font-size:9px;color:var(--muted);margin-top:6px}
-.rows{display:grid;gap:0}
-.row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid #202b39;font-size:11px;gap:10px}
-.row:last-child{border-bottom:0}
-.row .name{color:var(--muted)}
-.tag{font-size:9px;padding:5px 8px;border-radius:6px;background:#172332;color:var(--amber);border:1px solid #2b3b4e;white-space:nowrap}
-.feed-note{font-size:10px;color:var(--muted);line-height:1.55;margin-top:11px}
-.footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;color:#718196;font-size:10px;padding:18px 3px 6px}
-.refresh{cursor:pointer;border:1px solid var(--line);background:#172332;color:var(--text);border-radius:8px;padding:7px 10px;font-size:10px}
-.refresh:hover,.lang-btn:hover{border-color:var(--gold);color:var(--gold)}
-@media(max-width:1050px){.layout{grid-template-columns:1fr}.right-col{grid-template-columns:1fr 1fr}.chart-wrap{height:540px}}
-@media(max-width:680px){.shell{padding:10px}.topbar{align-items:flex-start}.hero{align-items:flex-start;flex-direction:column}.ticker{grid-template-columns:1fr 1fr}.right-col{grid-template-columns:1fr}.chart-wrap{height:430px;min-height:380px}.brand-name{font-size:14px}.pill{display:none}}
-</style>
+  <link rel="stylesheet" href="style.css">
+
 </head>
 <body>
 <div class="shell">
@@ -148,11 +88,11 @@ h1{font-size:clamp(24px,3vw,36px);margin:7px 0 5px;letter-spacing:-1px}
         <div class="panel-head"><div><div class="panel-title" data-i18n="mtf">МУЛЬТИТАЙМФРЕЙМ</div><div class="panel-sub" data-i18n="structureDirection">Направление структуры</div></div></div>
         <div class="section-body">
           <div class="tf-list">
-            <div class="tf"><b>M1</b><span class="neutral">WAIT</span></div>
-            <div class="tf"><b>M5</b><span class="neutral">WAIT</span></div>
-            <div class="tf"><b>M15</b><span class="neutral">WAIT</span></div>
-            <div class="tf"><b>M30</b><span class="neutral">WAIT</span></div>
-            <div class="tf"><b>H1</b><span class="neutral">WAIT</span></div>
+            <div class="tf"><b>M1</b><span class="neutral" id="tfM1">WAIT</span></div>
+            <div class="tf"><b>M5</b><span class="neutral" id="tfM5">WAIT</span></div>
+            <div class="tf"><b>M15</b><span class="neutral" id="tfM15">WAIT</span></div>
+            <div class="tf"><b>M30</b><span class="neutral" id="tfM30">WAIT</span></div>
+            <div class="tf"><b>H1</b><span class="neutral" id="tfH1">WAIT</span></div>
           </div>
           <div class="feed-note" data-i18n="mtfNote">Значения появятся после подключения передачи данных с индикатора.</div>
         </div>
@@ -177,48 +117,6 @@ h1{font-size:clamp(24px,3vw,36px);margin:7px 0 5px;letter-spacing:-1px}
     <span data-i18n="disclaimer">Учебная аналитическая панель. Не является торговой рекомендацией.</span>
   </footer>
 </div>
-<script>
-const translations={
-  ru:{
-    waiting:"ОЖИДАНИЕ ПОТОКА",title:"Панель рыночной аналитики",
-    subtitle:"График TradingView и данные нашего индикатора в одном интерфейсе.",
-    instrument:"Инструмент",timeframe:"Рабочий таймфрейм",tfNote:"Основной обзор",
-    feed:"Поток индикатора",notConnected:"Не подключён",feedNote:"Ожидает TradingView Alert",
-    mode:"Режим панели",modeNote:"Без исполнения сделок",chart:"ГРАФИК РЫНКА",
-    assistant:"ABUTRADE ANALYST",ruleEngine:"Pine Script · логика по правилам",
-    marketState:"СОСТОЯНИЕ РЫНКА",awaiting:"Ожидание данных",
-    awaitingDesc:"Подключите серверный приёмник TradingView Alerts, чтобы здесь отображались подтверждённые показания вашего Pine-индикатора.",
-    estimateNote:"Объёмный поток и delta в Pine являются расчётными оценками, а не биржевым Bid/Ask или реальным Level 2.",
-    mtf:"МУЛЬТИТАЙМФРЕЙМ",structureDirection:"Направление структуры",
-    mtfNote:"Значения появятся после подключения передачи данных с индикатора.",
-    modules:"МОДУЛИ ИНДИКАТОРА",modulesSub:"Состав аналитической панели",
-    disclaimer:"Учебная аналитическая панель. Не является торговой рекомендацией."
-  },
-  uz:{
-    waiting:"MA'LUMOT KUTILMOQDA",title:"Bozor tahlili paneli",
-    subtitle:"TradingView grafigi va indikatorimiz ma'lumotlari yagona interfeysda.",
-    instrument:"Instrument",timeframe:"Asosiy timeframe",tfNote:"Asosiy tahlil",
-    feed:"Indikator oqimi",notConnected:"Ulanmagan",feedNote:"TradingView Alert kutilmoqda",
-    mode:"Panel rejimi",modeNote:"Savdolar bajarilmaydi",chart:"BOZOR GRAFIGI",
-    assistant:"ABUTRADE ANALYST",ruleEngine:"Pine Script · qoidalar asosidagi tizim",
-    marketState:"BOZOR HOLATI",awaiting:"Ma'lumot kutilmoqda",
-    awaitingDesc:"Pine indikatoringiz tasdiqlangan ko'rsatkichlarini chiqarish uchun TradingView Alerts server qabul qiluvchisini ulang.",
-    estimateNote:"Pine ichidagi hajm oqimi va delta hisobiy bahodir. Bu haqiqiy birja Bid/Ask yoki Level 2 emas.",
-    mtf:"KO'P TIMEFRAME",structureDirection:"Struktura yo'nalishi",
-    mtfNote:"Indikatordan ma'lumot uzatish ulangandan so'ng qiymatlar ko'rinadi.",
-    modules:"INDIKATOR MODULLARI",modulesSub:"Tahlil paneli tarkibi",
-    disclaimer:"O'quv tahlil paneli. Savdo tavsiyasi emas."
-  }
-};
-let lang="ru";
-document.getElementById("langBtn").addEventListener("click",()=>{
-  lang=lang==="ru"?"uz":"ru";
-  document.documentElement.lang=lang;
-  document.querySelectorAll("[data-i18n]").forEach(el=>{
-    const key=el.getAttribute("data-i18n");
-    if(translations[lang][key]) el.textContent=translations[lang][key];
-  });
-});
-</script>
+  <script src="app.js" defer></script>
 </body>
 </html>
