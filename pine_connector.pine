@@ -1,27 +1,29 @@
 
  //@version=6
-indicator("ABUTRADE FX | Market Data Connector", overlay=true)
+indicator("ABUTRADE FX DATA CONNECTOR", overlay=true)
 
+// Settings
 sendAlert = input.bool(true, "Enable alert payload")
 
 trendH1 = input.string("unknown", "H1 trend")
 trendM15 = input.string("unknown", "M15 trend")
-structure = input.string("unknown", "Market Structure")
+structure = input.string("unknown", "Structure")
 liquidity = input.string("unknown", "Liquidity")
 
-payload = '{"version":1' +
-    ',"symbol":"' + syminfo.ticker + '"' +
-    ',"timeframe":"' + timeframe.period + '"' +
-    ',"time":' + str.tostring(time_close) +
-    ',"open":' + str.tostring(open, format.mintick) +
-    ',"high":' + str.tostring(high, format.mintick) +
-    ',"low":' + str.tostring(low, format.mintick) +
-    ',"close":' + str.tostring(close, format.mintick) +
-    ',"volume":' + str.tostring(nz(volume, 0)) +
-    ',"trend_h1":"' + trendH1 + '"' +
-    ',"trend_m15":"' + trendM15 + '"' +
-    ',"structure":"' + structure + '"' +
-    ',"liquidity":"' + liquidity + '"}'
+// Candle data
+payload = '{"symbol":"' + syminfo.ticker + 
+  '","timeframe":"' + timeframe.period +
+  '","time":' + str.tostring(time) +
+  ',"open":' + str.tostring(open, format.mintick) +
+  ',"high":' + str.tostring(high, format.mintick) +
+  ',"low":' + str.tostring(low, format.mintick) +
+  ',"close":' + str.tostring(close, format.mintick) +
+  ',"volume":' + str.tostring(volume) +
+  ',"trend_h1":"' + trendH1 +
+  '","trend_m15":"' + trendM15 +
+  '","structure":"' + structure +
+  '","liquidity":"' + liquidity + '"}'
 
+// Send only after candle closes
 if sendAlert and barstate.isconfirmed
     alert(payload, alert.freq_once_per_bar_close)
