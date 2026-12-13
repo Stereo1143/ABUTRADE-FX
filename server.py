@@ -163,33 +163,84 @@ async def receive_webhook(token: str, request: Request):
         "received_at": cleaned["received_at"]
     }
 
-
 @app.get("/api/forecast")
-def forecast(symbol: str = "XAUUSD", timeframe: str = "15"):
-    candles = market_candles.get(f"{symbol}:{timeframe}", [])
+async def forecast(
+    symbol: str = "XAUUSD",
+    timeframe: str = "15",
+):
+    interval_map = {
+        "1": "1m",
+        "5": "5m",
+        "15": "15m",
+        "30": "30m",
+        "60": "1h",
+        "240": "4h",
+    }
+
+    interval = interval_map.get(timeframe)
+
+    if interval is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported timeframe"
+        )
+
+    try:
+        data = await fetch_ohlc(
+            symbol=symbol,
+            interval=interval,
+            limit=200,
+        )
+    except DataSourceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc)
+        )
+
+    candles_count = data["count"]
+    fresh = data["fresh"]
+    enough_data = candles_count >= 100
+
+    analysis_allowed = (
+        fresh
+        and enough_data
+        and data["analysis_allowed"]
+    )
+
+    if not candles_count:
+        status = "waiting"
+    elif not fresh:
+        status = "stale"
+    elif not enough_data:
+        status = "insufficient_data"
+    else:
+        status = "data_ready"
 
     return {
-        "status": "waiting" if len(candles) < 100 else "data_ready",
+        "status": status,
         "symbol": symbol,
         "timeframe": timeframe,
-        "candles_available": len(candles),
+        "source": data["source"],
+        "candles_available": candles_count,
         "minimum_candles": 100,
-        "horizon": 10,
+        "latest_closed_candle": data["latest_closed_candle"],
+        "age_seconds": data["age_seconds"],
+        "fresh": fresh,
+        "analysis_allowed": analysis_allowed,
+        "volume_type": data["volume_type"],
         "models": {
-            "structure": "waiting" if len(candles) < 100 else "ready_for_analysis",
-            "liquidity": "waiting" if len(candles) < 100 else "ready_for_analysis",
-            "momentum": "waiting" if len(candles) < 100 else "ready_for_analysis",
-            "volatility": "waiting" if len(candles) < 100 else "ready_for_analysis",
+            "market_structure": "awaiting_validation",
+            "liquidity": "awaiting_validation",
+            "momentum": "awaiting_validation",
+            "volatility": "awaiting_validation",
             "machine_learning": "not_trained"
         },
         "scenarios": None,
-        "note": "Data readiness is not forecast validation."
+        "note": (
+            "Educational data status only. "
+            "No validated forecast or trading signal."
+        )
     }
-
-
-@app.get("/")
-def home():
-    return FileResponse(BASE_DIR / "index.html")
 
 
 app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
