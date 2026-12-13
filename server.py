@@ -195,6 +195,26 @@ async def receive_webhook(token: str, request: Request):
         "candles_stored": candle_count,
         "received_at": cleaned["received_at"]
     }
+    @app.get("/api/indicators")
+async def indicators(
+    symbol: str = "XAUUSD",
+    interval: str = "15m",
+):
+    try:
+        data = await fetch_ohlc(
+            symbol=symbol,
+            interval=interval,
+            limit=200,
+        )
+        return analyze_market(data)
+    except DataSourceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        )
+
+
+app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
 app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
 
 @app.get("/api/indicators")
