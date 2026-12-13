@@ -86,6 +86,8 @@ async def start_signalr():
         )
 
     async def on_candle(message):
+            async def on_subscription_state(message):
+        logger.info("SUBSCRIPTION STATE: %r", message)
         logger.info("RAW CANDLE EVENT: %r", message)
 
         data = normalize_message(message)
@@ -114,6 +116,7 @@ async def start_signalr():
 
     client.on("ReceiveTick", on_tick)
     client.on("ReceiveCandle", on_candle)
+    client.on("ReceiveSubscriptionState", on_subscription_state)
 
     signalr_state["status"] = "connecting"
 
