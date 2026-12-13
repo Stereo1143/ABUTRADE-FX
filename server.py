@@ -8,10 +8,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from database import check_database
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
+from database import check_database
 from data_sources import fetch_ohlc, DataSourceError
 from data_health import build_data_health
 from goldprice_source import fetch_gold_price, GoldPriceError
@@ -29,13 +30,16 @@ from signalr_client import (
 
 
 BASE_DIR = Path(__file__).resolve().parent
-WEBHOOK_TOKEN = os.getenv("ABUTRADE_WEBHOOK_TOKEN", "")
 
-latest_state: dict[str, Any] = {}
-market_candles: dict[str, list[dict[str, float]]] = {}
+WEBHOOK_TOKEN = os.getenv(
+    "ABUTRADE_WEBHOOK_TOKEN", ""
+)
 
 MAX_CANDLES = 2000
 MAX_CSV_CHARS = 5_000_000
+
+latest_state: dict[str, Any] = {}
+market_candles: dict[str, list[dict[str, float]]] = {}
 
 
 # --------------------------------------------------
@@ -59,7 +63,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ABUTRADE FX API",
-    version="3.3.0",
+    version="3.4.0",
     lifespan=lifespan,
 )
 
@@ -75,7 +79,10 @@ def check_token(token: str):
             detail="Webhook token is not configured",
         )
 
-    if not secrets.compare_digest(token, WEBHOOK_TOKEN):
+    if not secrets.compare_digest(
+        token,
+        WEBHOOK_TOKEN,
+    ):
         raise HTTPException(
             status_code=403,
             detail="Invalid token",
@@ -92,13 +99,17 @@ def clean_candle(data: dict):
             "close": float(data["close"]),
             "volume": float(data.get("volume", 0)),
         }
+
     except (KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=400,
             detail="Invalid OHLCV fields",
         )
 
-    if not all(math.isfinite(v) for v in item.values()):
+    if not all(
+        math.isfinite(v)
+        for v in item.values()
+    ):
         raise HTTPException(
             status_code=400,
             detail="Non-finite candle value",
@@ -131,9 +142,16 @@ def store_candle(
     candle: dict,
 ):
     key = f"{symbol}:{timeframe}"
-    candles = market_candles.setdefault(key, [])
 
-    if candles and candles[-1]["time"] == candle["time"]:
+    candles = market_candles.setdefault(
+        key,
+        [],
+    )
+
+    if (
+        candles
+        and candles[-1]["time"] == candle["time"]
+    ):
         candles[-1] = candle
     else:
         candles.append(candle)
@@ -144,7 +162,7 @@ def store_candle(
 
 
 # --------------------------------------------------
-# HEALTH
+# GENERAL HEALTH
 # --------------------------------------------------
 
 @app.get("/api/health")
@@ -152,8 +170,24 @@ def health():
     return {
         "status": "ok",
         "project": "ABUTRADE FX",
-        "version": "3.3.0",
+        "version": "3.4.0",
     }
+
+
+# --------------------------------------------------
+# DATABASE HEALTH
+# --------------------------------------------------
+
+@app.get("/api/database/health")
+def database_health():
+    try:
+        return check_database()
+
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Database health check failed",
+        }
 
 
 # --------------------------------------------------
@@ -173,10 +207,10 @@ async def data_source(
             limit=limit,
         )
 
-    except DataSourceError as exc:
+    except DataSourceError:
         raise HTTPException(
             status_code=502,
-            detail=str(exc),
+            detail="Market data source unavailable",
         )
 
 
@@ -253,6 +287,7 @@ async def receive_webhook(
 
     try:
         payload = await request.json()
+
     except Exception:
         raise HTTPException(
             status_code=400,
@@ -268,13 +303,19 @@ async def receive_webhook(
     symbol = payload.get("symbol")
     timeframe = payload.get("timeframe")
 
-    if not isinstance(symbol, str) or not symbol.strip():
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+    ):
         raise HTTPException(
             status_code=400,
             detail="Invalid symbol",
         )
 
-    if not isinstance(timeframe, str) or not timeframe.strip():
+    if (
+        not isinstance(timeframe, str)
+        or not timeframe.strip()
+    ):
         raise HTTPException(
             status_code=400,
             detail="Invalid timeframe",
@@ -349,10 +390,10 @@ async def indicators(
 
         return analyze_market(data)
 
-    except DataSourceError as exc:
+    except DataSourceError:
         raise HTTPException(
             status_code=502,
-            detail=str(exc),
+            detail="Market data source unavailable",
         )
 
 
@@ -389,10 +430,10 @@ async def forecast(
             limit=200,
         )
 
-    except DataSourceError as exc:
+    except DataSourceError:
         raise HTTPException(
             status_code=502,
-            detail=str(exc),
+            detail="Market data source unavailable",
         )
 
     candles_count = data["count"]
@@ -450,10 +491,10 @@ async def goldprice_test():
     try:
         return await fetch_gold_price()
 
-    except GoldPriceError as exc:
+    except GoldPriceError:
         raise HTTPException(
             status_code=502,
-            detail=str(exc),
+            detail="GoldPrice source unavailable",
         )
 
 
@@ -512,30 +553,29 @@ async def data_health():
 
 @app.post("/api/historical-data/validate")
 async def historical_data_validate(payload: dict):
+    csv_content = payload.get("csv")
+
+    if not isinstance(csv_content, str):
+        raise HTTPException(
+            status_code=400,
+            detail="CSV text required",
+        )
+
+    if len(csv_content) > MAX_CSV_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail="CSV file too large",
+        )
+
     try:
-        csv_content = payload.get("csv")
-
-        if not isinstance(csv_content, str):
-            raise HTTPException(
-                status_code=400,
-                detail="CSV text required"
-            )
-
-        if len(csv_content) > MAX_CSV_CHARS:
-            raise HTTPException(
-                status_code=413,
-                detail="CSV file too large"
-            )
-
         result = validate_csv(csv_content)
         result.pop("candles", None)
-
         return result
 
     except HistoricalDataError as exc:
         raise HTTPException(
             status_code=400,
-            detail=str(exc)
+            detail=str(exc),
         )
 
 
@@ -552,8 +592,3 @@ app.mount(
     ),
     name="site",
 )
-@app.get("/api/database/health")
-async def database_health():
-    return check_database()@app.get("/api/database/health")
-async def database_health():
-    return check_database()
