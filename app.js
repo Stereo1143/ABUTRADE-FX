@@ -41,10 +41,13 @@ document.getElementById("langBtn").addEventListener("click",()=>{
 });
 
 
+// Set this to your deployed API origin after publishing the server, e.g. https://your-service.onrender.com
+const API_BASE = window.ABUTRADE_API_BASE || "";
+
 // ABUTRADE FX data bridge. The panel stays in WAITING state until real webhook data arrives.
 async function refreshMarketState() {
   try {
-    const response = await fetch("/api/market-state", { cache: "no-store" });
+    const response = await fetch(`${API_BASE}/api/market-state`, { cache: "no-store" });
     if (!response.ok) return;
     const data = await response.json();
     if (!data || !data.received_at) return;
@@ -58,6 +61,18 @@ async function refreshMarketState() {
     setText("liquidity", data.liquidity);
     setText("williams", data.williams_r);
     setText("delta", data.delta_estimate);
+
+    if (data.mtf && typeof data.mtf === "object") {
+      for (const tf of ["M1", "M5", "M15", "M30", "H1"]) {
+        const el = document.getElementById(`tf${tf}`);
+        const value = data.mtf[tf];
+        if (el && value !== undefined && value !== null) {
+          el.textContent = String(value);
+          el.classList.remove("neutral", "positive", "negative");
+          el.classList.add(value === "UP" ? "positive" : value === "DOWN" ? "negative" : "neutral");
+        }
+      }
+    }
 
     const feed = document.getElementById("feedStatus");
     if (feed) {

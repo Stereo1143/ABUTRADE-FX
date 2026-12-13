@@ -1,0 +1,580 @@
+//@version=6
+indicator("ABUTRADE FX SESSION FLOW AI 1.0", shorttitle="ABUTRADE FX 1.0", overlay=true, max_labels_count=300, max_lines_count=300)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// INPUTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+groupDisplay = "Dashboard Settings"
+language = input.string("Русский", "Язык / Til", options=["Русский", "Oʻzbekcha"], group=groupDisplay)
+showMain     = input.bool(true, "Show Technical Dashboard", group=groupDisplay)
+showMarks    = input.bool(true, "Show BOS / CHoCH / Sweep labels", group=groupDisplay)
+pivotLeft    = input.int(3, "Structure pivot left", minval=1, maxval=10, group=groupDisplay)
+pivotRight   = input.int(3, "Structure pivot right", minval=1, maxval=10, group=groupDisplay)
+showFlowMarks = input.bool(true, "Show Order Flow / Liquidity marks", group=groupDisplay)
+flowLength = input.int(20, "Flow calculation length", minval=5, maxval=100, group=groupDisplay)
+relativeVolThreshold = input.float(1.5, "High relative volume threshold", minval=1.0, maxval=5.0, step=0.1, group=groupDisplay)
+liquidityAtrBuffer = input.float(0.15, "Liquidity zone ATR buffer", minval=0.01, maxval=1.0, step=0.01, group=groupDisplay)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// COLORS / HELPERS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+color BG      = color.rgb(27, 27, 27)
+color PANEL   = color.rgb(48, 48, 48)
+color HEADER  = color.rgb(105, 105, 105)
+color GRID    = color.rgb(145, 145, 145)
+color GREEN   = color.rgb(0, 190, 45)
+color RED     = color.rgb(210, 35, 35)
+color ORANGE  = color.rgb(255, 145, 45)
+color MUTED   = color.rgb(185, 185, 185)
+
+f_t(string ru, string uz) => language == "Русский" ? ru : uz
+f_signal(float v) => v > 0 ? f_t("ПОКУПКА", "SOTIB OLISH") : v < 0 ? f_t("ПРОДАЖА", "SOTISH") : f_t("НЕЙТРАЛЬНО", "NEYTRAL")
+f_color(float v) => v > 0 ? GREEN : v < 0 ? RED : ORANGE
+f_strength(float v) => math.abs(v) >= 2 ? f_t("СИЛЬНЫЙ", "KUCHLI") : math.abs(v) == 1 ? f_t("СРЕДНИЙ", "O'RTACHA") : f_t("НЕЙТРАЛЬНО", "NEYTRAL")
+f_dir_text(int d) => d == 1 ? f_t("БЫЧЬЕ", "O'SISH") : d == -1 ? f_t("МЕДВЕЖЬЕ", "PASAYISH") : f_t("ФЛЭТ", "YONLAMA")
+f_dir_color(int d) => d == 1 ? GREEN : d == -1 ? RED : ORANGE
+f_event_text(int e) => e == 1 ? f_t("BOS ВВЕРХ", "BOS YUQORIGA") : e == 2 ? f_t("BOS ВНИЗ", "BOS PASTGA") : e == 3 ? f_t("CHoCH ВВЕРХ", "CHoCH YUQORIGA") : e == 4 ? f_t("CHoCH ВНИЗ", "CHoCH PASTGA") : f_t("НЕТ ПРОБОЯ", "YANGI UZILISH YO'Q")
+f_tr(string txt) =>
+    switch txt
+        "Dashboard Settings" => f_t("Настройки панели", "Panel sozlamalari")
+        "Show Technical Dashboard" => f_t("Показать тех. панель", "Texnik panelni ko'rsatish")
+        "Show Pivot Dashboard" => f_t("Показать Pivot панель", "Pivot panelini ko'rsatish")
+        "Show M1-M30 Structure" => f_t("Показать структуру M1-M30", "M1-M30 strukturasini ko'rsatish")
+        "Show M30-H1 Structure" => f_t("Показать структуру M30-H1", "M30-H1 strukturasini ko'rsatish")
+        "Show BOS / CHoCH / Sweep labels" => f_t("Метки BOS / CHoCH / Sweep", "BOS / CHoCH / Sweep belgilar")
+        "Structure pivot left" => f_t("Левый период Pivot", "Pivot chap davri")
+        "Structure pivot right" => f_t("Правый период Pivot", "Pivot o'ng davri")
+        "SAID TECHNICAL ANALYSIS DASHBOARD PRO" => "SAID TECHNICAL ANALYSIS DASHBOARD PRO"
+        "MTF SYSTEM" => f_t("МУЛЬТИТФ", "KO'P TF")
+        "LIVE" => f_t("ОНЛАЙН", "JONLI")
+        "OSCILLATORS" => f_t("ОСЦИЛЛЯТОРЫ", "OSTSILLATORLAR")
+        "MOVING AVERAGES" => f_t("СКОЛЬЗЯЩИЕ СРЕДНИЕ", "SILJUVCHI O'RTACHALAR")
+        "OVERALL SUMMARY" => f_t("ОБЩИЙ ИТОГ", "UMUMIY XULOSA")
+        "BUY BIAS" => f_t("ПРЕИМУЩЕСТВО ПОКУПАТЕЛЕЙ", "XARIDORLAR USTUN")
+        "SELL BIAS" => f_t("ПРЕИМУЩЕСТВО ПРОДАВЦОВ", "SOTUVCHILAR USTUN")
+        "NEUTRAL / WAIT" => f_t("НЕЙТРАЛЬНО / ЖДАТЬ", "NEYTRAL / KUTISH")
+        "BUY / SELL" => f_t("ПОКУПКА / ПРОДАЖА", "SOTIB OLISH / SOTISH")
+        "OSCILLATOR ANALYSIS" => f_t("АНАЛИЗ ОСЦИЛЛЯТОРОВ", "OSTSILLATOR TAHLILI")
+        "VALUE" => f_t("ЗНАЧЕНИЕ", "QIYMAT")
+        "SIGNAL" => f_t("СИГНАЛ", "SIGNAL")
+        "MOVING AVERAGES" => f_t("СКОЛЬЗЯЩИЕ СРЕДНИЕ", "SILJUVCHI O'RTACHALAR")
+        "STRUCTURE SNAPSHOT" => f_t("СНИМОК СТРУКТУРЫ", "STRUKTURA HOLATI")
+        "FALSE BREAKOUT" => f_t("ЛОЖНЫЙ ПРОБОЙ", "SOXTA UZILISH")
+        "UPPER FALSE BREAK" => f_t("ЛОЖНЫЙ ПРОБОЙ ВВЕРХ", "YUQORIGA SOXTA UZILISH")
+        "LOWER FALSE BREAK" => f_t("ЛОЖНЫЙ ПРОБОЙ ВНИЗ", "PASTGA SOXTA UZILISH")
+        "NOT DETECTED" => f_t("НЕ ОБНАРУЖЕН", "ANIQLANMADI")
+        "LAST M1 EVENT" => f_t("ПОСЛЕДНЕЕ СОБЫТИЕ M1", "M1 OXIRGI HODISA")
+        "BIAS" => f_t("НАПРАВЛЕНИЕ", "YO'NALISH")
+        "AI ASSISTANT" => f_t("ИИ-АССИСТЕНТ", "AI YORDAMCHI")
+        "NOTE" => f_t("ПРИМЕЧАНИЕ", "IZOH")
+        "Rule-based analysis, not a prediction or guarantee." => f_t("Анализ по правилам, не прогноз и не гарантия.", "Qoidaviy tahlil, bashorat yoki kafolat emas.")
+        "Signals use chart timeframe" => f_t("Сигналы по ТФ графика", "Signallar grafik TF bo'yicha")
+        "MTF uses confirmed pivots" => f_t("MTF: подтверждённые Pivot", "MTF: tasdiqlangan Pivot")
+        "Use demo / backtest" => f_t("ДАННЫЕ ГРАФИКА", "GRAFIK MA'LUMOTLARI")
+        "HIGHER TF STRUCTURE" => f_t("СТРУКТУРА СТАРШИХ ТФ", "YUQORI TF STRUKTURASI")
+        "DIRECTION" => f_t("НАПРАВЛЕНИЕ", "YO'NALISH")
+        "LAST EVENT" => f_t("ПОСЛЕДНЕЕ СОБЫТИЕ", "OXIRGI HODISA")
+        "HIGH / LOW" => f_t("МАКС / МИН", "MAKS / MIN")
+        "BREAKOUT WATCH" => f_t("ОЖИДАНИЕ ПРОБОЯ", "UZILISH KUTILMOQDA")
+        "WATCH ABOVE H1 HIGH" => f_t("СЛЕДИТЬ ВЫШЕ МАКС H1", "H1 MAKSIMUMIDAN YUQORINI KUZATING")
+        "WATCH BELOW H1 LOW" => f_t("СЛЕДИТЬ НИЖЕ МИН H1", "H1 MINIMUMIDAN PASTNI KUZATING")
+        "WAIT FOR DIRECTION" => f_t("ОЖИДАНИЕ НАПРАВЛЕНИЯ", "YO'NALISH KUTILMOQDA")
+        "H1 HIGH" => f_t("МАКСИМУМ H1", "H1 MAKSIMUMI")
+        "LOWER TF STRUCTURE" => f_t("СТРУКТУРА МЛАДШИХ ТФ", "QUYI TF STRUKTURASI")
+        "EVENT" => f_t("СОБЫТИЕ", "HODISA")
+        "CLASSIC" => f_t("КЛАССИЧЕСКИЙ", "KLASSIK")
+        "FIBONACCI" => "FIBONACCI"
+        "CAMARILLA" => "CAMARILLA"
+        "WOODIE" => "WOODIE"
+        "DEMARK" => "DEMARK"
+        "PIVOT" => "PIVOT"
+        "Previous daily candle" => f_t("Предыдущая дневная свеча", "Oldingi kun sham")
+        "Pivot levels" => f_t("Уровни Pivot", "Pivot darajalari")
+        "Auto updated" => f_t("Автообновление", "Avto yangilanadi")
+        "WILLIAMS SIGNAL" => f_t("СИГНАЛ ВИЛЬЯМСА", "WILLIAMS SIGNALI")
+        "WILLIAMS %R" => "WILLIAMS %R"
+        "RSI (14)" => "RSI (14)"
+        "MACD HIST" => "MACD HIST"
+        "STOCHASTIC" => f_t("СТОХАСТИК", "STOXASTIK")
+        "CCI (20)" => "CCI (20)"
+        "ADX (14)" => "ADX (14)"
+        "MOMENTUM" => f_t("ИМПУЛЬС", "MOMENT")
+        "EMA (10)" => "EMA (10)"
+        "EMA (20)" => "EMA (20)"
+        "EMA (50)" => "EMA (50)"
+        "SMA (200)" => "SMA (200)"
+        "FRACTAL BREAKOUT" => f_t("ПРОБОЙ ФРАКТАЛА", "FRAKTAL UZILISHI")
+        "NO SIGNAL" => f_t("НЕТ СИГНАЛА", "SIGNAL YO'Q")
+        "WAIT FOR CONFIRMATION" => f_t("ОЖИДАНИЕ ПОДТВЕРЖДЕНИЯ", "TASDIQ KUTILMOQDA")
+        "Williams %R BUY" => f_t("WILLIAMS %R: ПОКУПКА", "WILLIAMS %R: SOTIB OLISH")
+        "Williams %R SELL" => f_t("WILLIAMS %R: ПРОДАЖА", "WILLIAMS %R: SOTISH")
+        "Fractal BUY" => f_t("ФРАКТАЛ: ПОКУПКА", "FRAKTAL: SOTIB OLISH")
+        "Fractal SELL" => f_t("ФРАКТАЛ: ПРОДАЖА", "FRAKTAL: SOTISH")
+        "ORDER FLOW" => f_t("ПОТОК ОРДЕРОВ", "ORDER OQIMI")
+        "LIQUIDITY MAP" => f_t("КАРТА ЛИКВИДНОСТИ", "LIKVIDLIK XARITASI")
+        "MARKET DEPTH PROXY" => f_t("ГЛУБИНА РЫНКА (ОЦЕНКА)", "BOZOR CHUQURLIGI (BAHO)")
+        "SMART LIQUIDITY" => f_t("УМНАЯ ЛИКВИДНОСТЬ", "SMART LIKVIDLIK")
+        "VOLUME FLOW" => f_t("ПОТОК ОБЪЁМА", "HAJM OQIMI")
+        "LIQUIDITY RADAR" => f_t("РАДАР ЛИКВИДНОСТИ", "LIKVIDLIK RADARI")
+        "DELTA EST." => f_t("ДЕЛЬТА ОЦЕНКА", "DELTA BAHOSI")
+        "RELATIVE VOL" => f_t("ОТНОСИТ. ОБЪЁМ", "NISBIY HAJM")
+        "BUY PRESSURE" => f_t("ДАВЛЕНИЕ ПОКУПАТЕЛЕЙ", "XARID BOSIMI")
+        "SELL PRESSURE" => f_t("ДАВЛЕНИЕ ПРОДАВЦОВ", "SOTUV BOSIMI")
+        "NEAR BSL" => f_t("БЛИЗКО К BSL", "BSL GA YAQIN")
+        "NEAR SSL" => f_t("БЛИЗКО К SSL", "SSL GA YAQIN")
+        "SWEEP CONFIRMED" => f_t("СНЯТИЕ ЛИКВИДНОСТИ", "LIKVIDLIK OLINDI")
+        "NO SWEEP" => f_t("НЕТ СНЯТИЯ", "LIKVIDLIK OLINMAGAN")
+        "DEPTH PROXY ONLY" => f_t("ТОЛЬКО РАСЧЁТНАЯ ОЦЕНКА", "FAQAT HISOBIY BAHO")
+        "REAL LEVEL 2 NOT AVAILABLE" => f_t("РЕАЛЬНЫЙ LEVEL 2 НЕДОСТУПЕН", "HAQIQIY LEVEL 2 MAVJUD EMAS")
+        "NEAREST HIGH" => f_t("БЛИЖАЙШИЙ МАКСИМУМ", "ENG YAQIN MAKSIMUM")
+        "NEAREST LOW" => f_t("БЛИЖАЙШИЙ МИНИМУМ", "ENG YAQIN MINIMUM")
+        "VOLUME SURGE" => f_t("ВСПЛЕСК ОБЪЁМА", "HAJM KESKIN OSHDI")
+        "BALANCED FLOW" => f_t("СБАЛАНСИРОВАННЫЙ ПОТОК", "MUVOZANATLI OQIM")
+        "BUYERS DOMINANT" => f_t("ПОКУПАТЕЛИ ДОМИНИРУЮТ", "XARIDORLAR USTUN")
+        "SELLERS DOMINANT" => f_t("ПРОДАВЦЫ ДОМИНИРУЮТ", "SOTUVCHILAR USTUN")
+        "STRUCTURE + LIQUIDITY" => f_t("СТРУКТУРА + ЛИКВИДНОСТЬ", "STRUKTURA + LIKVIDLIK")
+        "TF / DIRECTION / EVENT / LEVELS" => f_t("ТФ / НАПРАВЛЕНИЕ / СОБЫТИЕ / УРОВНИ", "TF / YO'NALISH / HODISA / DARAJALAR")
+        "PIVOT LEVELS" => f_t("УРОВНИ PIVOT", "PIVOT DARAJALARI")
+        "AI FLOW ASSISTANT" => f_t("ИИ-АНАЛИТИК ПОТОКА", "AI OQIM TAHLILCHISI")
+        => txt
+f_cell(table t, int c, int r, string txt, color bg, color tc) =>
+    table.cell(t, c, r, f_tr(txt), bgcolor=bg, text_color=tc, text_size=size.small)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// OSCILLATORS AND MOVING AVERAGES (CURRENT CHART TIMEFRAME)
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+rsi = ta.rsi(close, 14)
+[macdLine, macdSignal, macdHist] = ta.macd(close, 12, 26, 9)
+stochK = ta.stoch(close, high, low, 14)
+cci = ta.cci(hlc3, 20)
+[diPlus, diMinus, adx] = ta.dmi(14, 14)
+wpr = ta.wpr(14)
+mom = ta.mom(close, 10)
+ema10 = ta.ema(close, 10)
+ema20 = ta.ema(close, 20)
+ema50 = ta.ema(close, 50)
+sma200 = ta.sma(close, 200)
+
+int rsiSig = rsi > 55 ? 1 : rsi < 45 ? -1 : 0
+int macdSig = macdHist > 0 ? 1 : macdHist < 0 ? -1 : 0
+int stochSig = stochK < 20 ? 1 : stochK > 80 ? -1 : 0
+int cciSig = cci > 100 ? 1 : cci < -100 ? -1 : 0
+int adxSig = adx > 20 ? (diPlus > diMinus ? 1 : -1) : 0
+int wprSig = wpr < -80 ? 1 : wpr > -20 ? -1 : 0
+int momSig = mom > 0 ? 1 : mom < 0 ? -1 : 0
+int ema10Sig = close > ema10 ? 1 : -1
+int ema20Sig = close > ema20 ? 1 : -1
+int ema50Sig = close > ema50 ? 1 : -1
+int sma200Sig = close > sma200 ? 1 : -1
+
+int oscBuy = (rsiSig == 1 ? 1 : 0) + (macdSig == 1 ? 1 : 0) + (stochSig == 1 ? 1 : 0) + (cciSig == 1 ? 1 : 0) + (adxSig == 1 ? 1 : 0) + (wprSig == 1 ? 1 : 0) + (momSig == 1 ? 1 : 0)
+int oscSell = (rsiSig == -1 ? 1 : 0) + (macdSig == -1 ? 1 : 0) + (stochSig == -1 ? 1 : 0) + (cciSig == -1 ? 1 : 0) + (adxSig == -1 ? 1 : 0) + (wprSig == -1 ? 1 : 0) + (momSig == -1 ? 1 : 0)
+int maBuy = (ema10Sig == 1 ? 1 : 0) + (ema20Sig == 1 ? 1 : 0) + (ema50Sig == 1 ? 1 : 0) + (sma200Sig == 1 ? 1 : 0)
+int maSell = 4 - maBuy
+int oscNet = oscBuy - oscSell
+int maNet = maBuy - maSell
+int totalNet = oscNet + maNet
+float oscPct = 100.0 * oscNet / 7.0
+float maPct = 100.0 * maNet / 4.0
+float overallPct = 100.0 * totalNet / 11.0
+string overallText = overallPct > 18 ? "BUY BIAS" : overallPct < -18 ? "SELL BIAS" : "NEUTRAL / WAIT"
+color overallColor = overallPct > 18 ? GREEN : overallPct < -18 ? RED : ORANGE
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MTF STRUCTURE ENGINE: confirmed swing levels, BOS and CHoCH
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+f_structure() =>
+    float ph = ta.pivothigh(high, pivotLeft, pivotRight)
+    float pl = ta.pivotlow(low, pivotLeft, pivotRight)
+    var float lastHigh = na
+    var float lastLow = na
+    var int direction = 0
+    int eventCode = 0
+    if not na(ph)
+        lastHigh := ph
+    if not na(pl)
+        lastLow := pl
+    if not na(lastHigh) and close > lastHigh and close[1] <= lastHigh
+        eventCode := direction == -1 ? 3 : 1
+        direction := 1
+    else if not na(lastLow) and close < lastLow and close[1] >= lastLow
+        eventCode := direction == 1 ? 4 : 2
+        direction := -1
+    [direction, lastHigh, lastLow, eventCode]
+
+[d1m, h1m, l1m, e1m] = request.security(syminfo.tickerid, "1", f_structure(), lookahead=barmerge.lookahead_off)
+[d3m, h3m, l3m, e3m] = request.security(syminfo.tickerid, "3", f_structure(), lookahead=barmerge.lookahead_off)
+[d5m, h5m, l5m, e5m] = request.security(syminfo.tickerid, "5", f_structure(), lookahead=barmerge.lookahead_off)
+[d15m, h15m, l15m, e15m] = request.security(syminfo.tickerid, "15", f_structure(), lookahead=barmerge.lookahead_off)
+[d30m, h30m, l30m, e30m] = request.security(syminfo.tickerid, "30", f_structure(), lookahead=barmerge.lookahead_off)
+[d45m, h45m, l45m, e45m] = request.security(syminfo.tickerid, "45", f_structure(), lookahead=barmerge.lookahead_off)
+[d60m, h60m, l60m, e60m] = request.security(syminfo.tickerid, "60", f_structure(), lookahead=barmerge.lookahead_off)
+
+// Local timeframe liquidity sweep and false-break approximation
+localPH = ta.valuewhen(not na(ta.pivothigh(high, pivotLeft, pivotRight)), ta.pivothigh(high, pivotLeft, pivotRight), 0)
+localPL = ta.valuewhen(not na(ta.pivotlow(low, pivotLeft, pivotRight)), ta.pivotlow(low, pivotLeft, pivotRight), 0)
+sslSweep = not na(localPL) and low < localPL and close > localPL
+bslSweep = not na(localPH) and high > localPH and close < localPH
+falseUp = not na(localPH) and high > localPH and close < localPH
+falseDown = not na(localPL) and low < localPL and close > localPL
+
+// Williams %R reversal signals: confirmed close back out of oversold/overbought.
+willBuy = ta.crossover(wpr, -80) and barstate.isconfirmed
+willSell = ta.crossunder(wpr, -20) and barstate.isconfirmed
+willFractalBuy = not na(localPH) and ta.crossover(close, localPH) and barstate.isconfirmed
+willFractalSell = not na(localPL) and ta.crossunder(close, localPL) and barstate.isconfirmed
+int willSignal = willBuy ? 1 : willSell ? -1 : 0
+int fractalSignal = willFractalBuy ? 1 : willFractalSell ? -1 : 0
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ORDER FLOW / VOLUME / LIQUIDITY PROXIES
+// Pine Script has no direct exchange Level-2 order-book access.
+// Delta below is an estimate from candle direction and reported volume.
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+float candleRange = math.max(high - low, syminfo.mintick)
+float signedVolume = volume * ((close - open) / candleRange)
+float avgSignedVolume = ta.sma(signedVolume, flowLength)
+float avgVolume = ta.sma(volume, flowLength)
+float deltaPct = avgVolume > 0 ? 100.0 * avgSignedVolume / avgVolume : 0.0
+float relativeVolume = avgVolume > 0 ? volume / avgVolume : na
+float buyPressure = math.max(0.0, math.min(100.0, 50.0 + deltaPct / 2.0))
+float sellPressure = 100.0 - buyPressure
+int flowDirection = deltaPct > 8 ? 1 : deltaPct < -8 ? -1 : 0
+bool volumeSurge = not na(relativeVolume) and relativeVolume >= relativeVolThreshold
+
+float atrNow = ta.atr(14)
+float nearestHigh = localPH
+float nearestLow = localPL
+float distHighAtr = not na(nearestHigh) and atrNow > 0 ? (nearestHigh - close) / atrNow : na
+float distLowAtr = not na(nearestLow) and atrNow > 0 ? (close - nearestLow) / atrNow : na
+bool nearBSL = not na(distHighAtr) and distHighAtr >= 0 and distHighAtr <= liquidityAtrBuffer
+bool nearSSL = not na(distLowAtr) and distLowAtr >= 0 and distLowAtr <= liquidityAtrBuffer
+bool smartBSLSweep = bslSweep and volumeSurge
+bool smartSSLSweep = sslSweep and volumeSurge
+string liquidityRadarText = nearBSL and nearSSL ? f_t("МЕЖДУ BSL И SSL", "BSL VA SSL ORASIDA") : nearBSL ? f_t("ЦЕЛЬ BSL РЯДОМ", "BSL MAQSADI YAQIN") : nearSSL ? f_t("ЦЕЛЬ SSL РЯДОМ", "SSL MAQSADI YAQIN") : f_t("ДАЛЕКО ОТ УРОВНЕЙ", "DARAJALARDAN UZOQ")
+float depthProxy = relativeVolume * (candleRange / math.max(atrNow, syminfo.mintick))
+string flowState = flowDirection == 1 ? f_t("ПОКУПАТЕЛИ ДОМИНИРУЮТ", "XARIDORLAR USTUN") : flowDirection == -1 ? f_t("ПРОДАВЦЫ ДОМИНИРУЮТ", "SOTUVCHILAR USTUN") : f_t("СБАЛАНСИРОВАННЫЙ ПОТОК", "MUVOZANATLI OQIM")
+
+plot(showFlowMarks ? nearestHigh : na, "Liquidity BSL reference", color=color.new(RED, 25), linewidth=1, style=plot.style_linebr)
+plot(showFlowMarks ? nearestLow : na, "Liquidity SSL reference", color=color.new(GREEN, 25), linewidth=1, style=plot.style_linebr)
+plotshape(showFlowMarks and smartBSLSweep and barstate.isconfirmed, title="Smart BSL Sweep", style=shape.labeldown, location=location.abovebar, color=RED, text="SMART BSL", textcolor=color.white, size=size.tiny)
+plotshape(showFlowMarks and smartSSLSweep and barstate.isconfirmed, title="Smart SSL Sweep", style=shape.labelup, location=location.belowbar, color=GREEN, text="SMART SSL", textcolor=color.white, size=size.tiny)
+plotshape(showFlowMarks and volumeSurge and barstate.isconfirmed, title="Volume Surge", style=shape.circle, location=location.bottom, color=ORANGE, size=size.tiny)
+
+plotshape(willBuy and barstate.isconfirmed, title="Williams %R BUY", style=shape.labelup, location=location.belowbar, color=GREEN, text="W%R BUY", textcolor=color.white, size=size.tiny)
+plotshape(willSell and barstate.isconfirmed, title="Williams %R SELL", style=shape.labeldown, location=location.abovebar, color=RED, text="W%R SELL", textcolor=color.white, size=size.tiny)
+plotshape(willFractalBuy and barstate.isconfirmed, title="Williams Fractal BUY", style=shape.triangleup, location=location.belowbar, color=color.new(GREEN, 0), text="F BUY", textcolor=color.white, size=size.tiny)
+plotshape(willFractalSell and barstate.isconfirmed, title="Williams Fractal SELL", style=shape.triangledown, location=location.abovebar, color=color.new(RED, 0), text="F SELL", textcolor=color.white, size=size.tiny)
+
+if showMarks and barstate.isconfirmed
+    if e1m == 1 or e1m == 3
+        label.new(bar_index, low, "M1 " + f_event_text(e1m), style=label.style_label_up, color=GREEN, textcolor=color.white, size=size.tiny)
+    if e1m == 2 or e1m == 4
+        label.new(bar_index, high, "M1 " + f_event_text(e1m), style=label.style_label_down, color=RED, textcolor=color.white, size=size.tiny)
+    if sslSweep
+        label.new(bar_index, low, "SSL SWEEP", style=label.style_label_up, color=color.new(GREEN, 15), textcolor=color.white, size=size.tiny)
+    if bslSweep
+        label.new(bar_index, high, "BSL SWEEP", style=label.style_label_down, color=color.new(RED, 15), textcolor=color.white, size=size.tiny)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// PIVOT CALCULATIONS (PREVIOUS COMPLETED DAILY CANDLE)
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+pH = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
+pL = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahead_on)
+pC = request.security(syminfo.tickerid, "D", close[1], lookahead=barmerge.lookahead_on)
+pO = request.security(syminfo.tickerid, "D", open[1], lookahead=barmerge.lookahead_on)
+pr = pH - pL
+
+// Classic
+cp = (pH + pL + pC) / 3.0
+cr1 = 2.0 * cp - pL
+cs1 = 2.0 * cp - pH
+cr2 = cp + pr
+cs2 = cp - pr
+cr3 = pH + 2.0 * (cp - pL)
+cs3 = pL - 2.0 * (pH - cp)
+// Fibonacci
+fp = cp
+fr1 = fp + pr * 0.382
+fr2 = fp + pr * 0.618
+fr3 = fp + pr
+fs1 = fp - pr * 0.382
+fs2 = fp - pr * 0.618
+fs3 = fp - pr
+// Camarilla
+camP = (pH + pL + pC) / 3.0
+camR1 = pC + pr * 1.1 / 12.0
+camR2 = pC + pr * 1.1 / 6.0
+camR3 = pC + pr * 1.1 / 4.0
+camS1 = pC - pr * 1.1 / 12.0
+camS2 = pC - pr * 1.1 / 6.0
+camS3 = pC - pr * 1.1 / 4.0
+// Woodie
+woodP = (pH + pL + 2.0 * pO) / 4.0
+woodR1 = 2.0 * woodP - pL
+woodS1 = 2.0 * woodP - pH
+woodR2 = woodP + pr
+woodS2 = woodP - pr
+woodR3 = pH + 2.0 * (woodP - pL)
+woodS3 = pL - 2.0 * (pH - woodP)
+// DeMark
+float xDem = pC < pO ? pH + 2.0 * pL + pC : pC > pO ? 2.0 * pH + pL + pC : pH + pL + 2.0 * pC
+demP = xDem / 4.0
+demR1 = xDem / 2.0 - pL
+demS1 = xDem / 2.0 - pH
+demR2 = demR1 + pr
+demS2 = demS1 - pr
+demR3 = demR2 + pr
+demS3 = demS2 - pr
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ONE UNIFIED DASHBOARD
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+var table unifiedDash = table.new(position.top_right, 8, 34, bgcolor=BG, frame_color=GRID, frame_width=1, border_color=GRID, border_width=1)
+
+if barstate.islast
+    if showMain
+        // Title and summary cards
+        f_cell(unifiedDash, 0, 0, "SAID ULTIMATE FLOW & LIQUIDITY", HEADER, color.white)
+        f_cell(unifiedDash, 1, 0, "TF: " + timeframe.period, HEADER, color.white)
+        f_cell(unifiedDash, 2, 0, "SYMBOL: " + syminfo.ticker, HEADER, color.white)
+        f_cell(unifiedDash, 3, 0, "PINE v6", HEADER, color.white)
+        f_cell(unifiedDash, 4, 0, language, HEADER, color.white)
+        f_cell(unifiedDash, 5, 0, "LIVE", HEADER, GREEN)
+        f_cell(unifiedDash, 6, 0, "2.0", HEADER, color.white)
+        f_cell(unifiedDash, 7, 0, "MTF", HEADER, color.white)
+
+        f_cell(unifiedDash, 0, 1, "OSCILLATORS", PANEL, color.white)
+        f_cell(unifiedDash, 1, 1, str.tostring(oscPct, "#.0") + "%", PANEL, f_color(oscNet))
+        f_cell(unifiedDash, 2, 1, oscNet > 0 ? f_t("БЫЧЬЕ", "O'SISH") : oscNet < 0 ? f_t("МЕДВЕЖЬЕ", "PASAYISH") : f_t("НЕЙТРАЛЬНО", "NEYTRAL"), PANEL, f_color(oscNet))
+        f_cell(unifiedDash, 3, 1, "MOVING AVERAGES", PANEL, color.white)
+        f_cell(unifiedDash, 4, 1, str.tostring(maPct, "#.0") + "%", PANEL, f_color(maNet))
+        f_cell(unifiedDash, 5, 1, maNet > 0 ? f_t("BUY BIAS", "BUY USTUN") : maNet < 0 ? f_t("SELL BIAS", "SELL USTUN") : f_t("WAIT", "KUTISH"), PANEL, f_color(maNet))
+        f_cell(unifiedDash, 6, 1, "OVERALL", PANEL, color.white)
+        f_cell(unifiedDash, 7, 1, str.tostring(overallPct, "#.0") + "%", PANEL, overallColor)
+
+        f_cell(unifiedDash, 0, 2, "OSCILLATOR ANALYSIS", HEADER, color.white)
+        f_cell(unifiedDash, 1, 2, "VALUE", HEADER, color.white)
+        f_cell(unifiedDash, 2, 2, "SIGNAL", HEADER, color.white)
+        f_cell(unifiedDash, 3, 2, "MOVING AVERAGES", HEADER, color.white)
+        f_cell(unifiedDash, 4, 2, "VALUE", HEADER, color.white)
+        f_cell(unifiedDash, 5, 2, "SIGNAL", HEADER, color.white)
+        f_cell(unifiedDash, 6, 2, "SUMMARY", HEADER, color.white)
+        f_cell(unifiedDash, 7, 2, overallText, HEADER, overallColor)
+
+        string[] oscNames = array.from("RSI (14)", "MACD HIST", "STOCHASTIC", "CCI (20)", "ADX (14)", "WILLIAMS %R", "MOMENTUM")
+        float[] oscVals = array.from(rsi, macdHist, stochK, cci, adx, wpr, mom)
+        int[] oscSigs = array.from(rsiSig, macdSig, stochSig, cciSig, adxSig, wprSig, momSig)
+        string[] maNames = array.from("EMA (10)", "EMA (20)", "EMA (50)", "SMA (200)")
+        float[] maVals = array.from(ema10, ema20, ema50, sma200)
+        int[] maSigs = array.from(ema10Sig, ema20Sig, ema50Sig, sma200Sig)
+        for i = 0 to 6
+            int row = i + 3
+            int os = array.get(oscSigs, i)
+            f_cell(unifiedDash, 0, row, array.get(oscNames, i), PANEL, color.white)
+            f_cell(unifiedDash, 1, row, str.tostring(array.get(oscVals, i), "#.####"), BG, color.silver)
+            f_cell(unifiedDash, 2, row, f_signal(os), BG, f_color(os))
+            if i < 4
+                int ms = array.get(maSigs, i)
+                f_cell(unifiedDash, 3, row, array.get(maNames, i), PANEL, color.white)
+                f_cell(unifiedDash, 4, row, str.tostring(array.get(maVals, i), format.mintick), BG, color.silver)
+                f_cell(unifiedDash, 5, row, f_signal(ms), BG, f_color(ms))
+            else
+                f_cell(unifiedDash, 3, row, "", BG, color.white)
+                f_cell(unifiedDash, 4, row, "", BG, color.white)
+                f_cell(unifiedDash, 5, row, "", BG, color.white)
+            f_cell(unifiedDash, 6, row, i == 0 ? "WILLIAMS" : "", PANEL, color.white)
+            f_cell(unifiedDash, 7, row, i == 0 ? (willSignal == 1 ? "W%R BUY" : willSignal == -1 ? "W%R SELL" : "W%R WAIT") : "", BG, willSignal == 1 ? GREEN : willSignal == -1 ? RED : MUTED)
+
+        // Structure: two timeframes per row
+        f_cell(unifiedDash, 0, 10, "STRUCTURE + LIQUIDITY", HEADER, color.white)
+        f_cell(unifiedDash, 1, 10, "TF", HEADER, color.white)
+        f_cell(unifiedDash, 2, 10, "DIRECTION", HEADER, color.white)
+        f_cell(unifiedDash, 3, 10, "EVENT", HEADER, color.white)
+        f_cell(unifiedDash, 4, 10, "HIGH / LOW", HEADER, color.white)
+        f_cell(unifiedDash, 5, 10, "TF", HEADER, color.white)
+        f_cell(unifiedDash, 6, 10, "DIRECTION", HEADER, color.white)
+        f_cell(unifiedDash, 7, 10, "EVENT", HEADER, color.white)
+        string[] tfNames = array.from("M1", "M3", "M5", "M15", "M30", "M45", "H1")
+        int[] dirs = array.from(d1m, d3m, d5m, d15m, d30m, d45m, d60m)
+        int[] evs = array.from(e1m, e3m, e5m, e15m, e30m, e45m, e60m)
+        float[] highs = array.from(h1m, h3m, h5m, h15m, h30m, h45m, h60m)
+        float[] lows = array.from(l1m, l3m, l5m, l15m, l30m, l45m, l60m)
+        for i = 0 to 3
+            int row = i + 11
+            int leftIndex = i * 2
+            int rightIndex = leftIndex + 1
+            f_cell(unifiedDash, 0, row, array.get(tfNames, leftIndex), PANEL, color.white)
+            f_cell(unifiedDash, 1, row, f_dir_text(array.get(dirs, leftIndex)), BG, f_dir_color(array.get(dirs, leftIndex)))
+            f_cell(unifiedDash, 2, row, f_event_text(array.get(evs, leftIndex)), BG, MUTED)
+            f_cell(unifiedDash, 3, row, str.tostring(array.get(highs, leftIndex), format.mintick) + " / " + str.tostring(array.get(lows, leftIndex), format.mintick), BG, color.silver)
+            if rightIndex < array.size(tfNames)
+                f_cell(unifiedDash, 4, row, array.get(tfNames, rightIndex), PANEL, color.white)
+                f_cell(unifiedDash, 5, row, f_dir_text(array.get(dirs, rightIndex)), BG, f_dir_color(array.get(dirs, rightIndex)))
+                f_cell(unifiedDash, 6, row, f_event_text(array.get(evs, rightIndex)), BG, MUTED)
+                f_cell(unifiedDash, 7, row, str.tostring(array.get(highs, rightIndex), format.mintick) + " / " + str.tostring(array.get(lows, rightIndex), format.mintick), BG, color.silver)
+            else
+                f_cell(unifiedDash, 4, row, "", BG, color.white)
+                f_cell(unifiedDash, 5, row, "", BG, color.white)
+                f_cell(unifiedDash, 6, row, "", BG, color.white)
+                f_cell(unifiedDash, 7, row, "", BG, color.white)
+
+        // Williams + false-break status
+        f_cell(unifiedDash, 0, 15, "WILLIAMS / FRACTALS", HEADER, color.white)
+        f_cell(unifiedDash, 1, 15, willSignal == 1 ? "W%R BUY" : willSignal == -1 ? "W%R SELL" : "W%R WAIT", BG, willSignal == 1 ? GREEN : willSignal == -1 ? RED : MUTED)
+        f_cell(unifiedDash, 2, 15, "W%R", PANEL, color.white)
+        f_cell(unifiedDash, 3, 15, str.tostring(wpr, "#.0"), BG, color.silver)
+        f_cell(unifiedDash, 4, 15, "FRACTAL", PANEL, color.white)
+        f_cell(unifiedDash, 5, 15, fractalSignal == 1 ? "F BUY" : fractalSignal == -1 ? "F SELL" : "WAIT", BG, fractalSignal == 1 ? GREEN : fractalSignal == -1 ? RED : MUTED)
+        f_cell(unifiedDash, 6, 15, "FALSE BREAK", PANEL, color.white)
+        f_cell(unifiedDash, 7, 15, falseUp ? f_t("ВВЕРХ", "YUQORIGA") : falseDown ? f_t("ВНИЗ", "PASTGA") : f_t("НЕТ", "YO'Q"), BG, falseUp ? RED : falseDown ? GREEN : MUTED)
+
+        // Order Flow
+        f_cell(unifiedDash, 0, 16, "ORDER FLOW", HEADER, color.white)
+        f_cell(unifiedDash, 1, 16, "DELTA EST.", PANEL, color.white)
+        f_cell(unifiedDash, 2, 16, str.tostring(deltaPct, "#.0") + "%", BG, f_color(flowDirection))
+        f_cell(unifiedDash, 3, 16, flowState, BG, f_color(flowDirection))
+        f_cell(unifiedDash, 4, 16, "BUY PRESSURE", PANEL, color.white)
+        f_cell(unifiedDash, 5, 16, str.tostring(buyPressure, "#.0") + "%", BG, GREEN)
+        f_cell(unifiedDash, 6, 16, "SELL PRESSURE", PANEL, color.white)
+        f_cell(unifiedDash, 7, 16, str.tostring(sellPressure, "#.0") + "%", BG, RED)
+
+        // Liquidity map
+        f_cell(unifiedDash, 0, 17, "LIQUIDITY MAP", HEADER, color.white)
+        f_cell(unifiedDash, 1, 17, "BSL", PANEL, RED)
+        f_cell(unifiedDash, 2, 17, str.tostring(nearestHigh, format.mintick), BG, RED)
+        f_cell(unifiedDash, 3, 17, "SSL", PANEL, GREEN)
+        f_cell(unifiedDash, 4, 17, str.tostring(nearestLow, format.mintick), BG, GREEN)
+        f_cell(unifiedDash, 5, 17, "SWEEP", PANEL, color.white)
+        f_cell(unifiedDash, 6, 17, smartBSLSweep ? "SMART BSL" : smartSSLSweep ? "SMART SSL" : sslSweep ? "SSL" : bslSweep ? "BSL" : "NONE", BG, smartBSLSweep or bslSweep ? RED : smartSSLSweep or sslSweep ? GREEN : MUTED)
+        f_cell(unifiedDash, 7, 17, "ATR ZONES", PANEL, color.white)
+
+        // Market Depth proxy
+        f_cell(unifiedDash, 0, 18, "MARKET DEPTH PROXY", HEADER, color.white)
+        f_cell(unifiedDash, 1, 18, "DEPTH PROXY", PANEL, color.white)
+        f_cell(unifiedDash, 2, 18, str.tostring(depthProxy, "#.00"), BG, volumeSurge ? ORANGE : MUTED)
+        f_cell(unifiedDash, 3, 18, "RELATIVE VOL", PANEL, color.white)
+        f_cell(unifiedDash, 4, 18, str.tostring(relativeVolume, "#.00") + "x", BG, volumeSurge ? ORANGE : MUTED)
+        f_cell(unifiedDash, 5, 18, "LEVEL 2", PANEL, color.white)
+        f_cell(unifiedDash, 6, 18, "NOT AVAILABLE", BG, MUTED)
+        f_cell(unifiedDash, 7, 18, "PROXY ONLY", BG, ORANGE)
+
+        // Smart liquidity
+        f_cell(unifiedDash, 0, 19, "SMART LIQUIDITY", HEADER, color.white)
+        f_cell(unifiedDash, 1, 19, "BSL SWEEP", PANEL, RED)
+        f_cell(unifiedDash, 2, 19, smartBSLSweep ? f_t("ПОДТВЕРЖДЁН", "TASDIQLANGAN") : f_t("НЕТ", "YO'Q"), BG, smartBSLSweep ? RED : MUTED)
+        f_cell(unifiedDash, 3, 19, "SSL SWEEP", PANEL, GREEN)
+        f_cell(unifiedDash, 4, 19, smartSSLSweep ? f_t("ПОДТВЕРЖДЁН", "TASDIQLANGAN") : f_t("НЕТ", "YO'Q"), BG, smartSSLSweep ? GREEN : MUTED)
+        f_cell(unifiedDash, 5, 19, "VOLUME SURGE", PANEL, color.white)
+        f_cell(unifiedDash, 6, 19, volumeSurge ? f_t("ЕСТЬ", "BOR") : f_t("НЕТ", "YO'Q"), BG, volumeSurge ? ORANGE : MUTED)
+        f_cell(unifiedDash, 7, 19, "ATR BUFFER", BG, color.silver)
+
+        // Volume flow + liquidity radar
+        f_cell(unifiedDash, 0, 20, "VOLUME FLOW", HEADER, color.white)
+        f_cell(unifiedDash, 1, 20, "REL VOL", PANEL, color.white)
+        f_cell(unifiedDash, 2, 20, str.tostring(relativeVolume, "#.00") + "x", BG, volumeSurge ? ORANGE : MUTED)
+        f_cell(unifiedDash, 3, 20, "FLOW", PANEL, color.white)
+        f_cell(unifiedDash, 4, 20, flowState, BG, f_color(flowDirection))
+        f_cell(unifiedDash, 5, 20, "LIQUIDITY RADAR", HEADER, color.white)
+        f_cell(unifiedDash, 6, 20, liquidityRadarText, BG, nearBSL ? RED : nearSSL ? GREEN : MUTED)
+        f_cell(unifiedDash, 7, 20, "ATR DIST", PANEL, color.white)
+
+        f_cell(unifiedDash, 0, 21, "NEAREST HIGH", PANEL, color.white)
+        f_cell(unifiedDash, 1, 21, str.tostring(nearestHigh, format.mintick), BG, RED)
+        f_cell(unifiedDash, 2, 21, "DIST", PANEL, color.white)
+        f_cell(unifiedDash, 3, 21, str.tostring(distHighAtr, "#.00") + " ATR", BG, RED)
+        f_cell(unifiedDash, 4, 21, "NEAREST LOW", PANEL, color.white)
+        f_cell(unifiedDash, 5, 21, str.tostring(nearestLow, format.mintick), BG, GREEN)
+        f_cell(unifiedDash, 6, 21, "DIST", PANEL, color.white)
+        f_cell(unifiedDash, 7, 21, str.tostring(distLowAtr, "#.00") + " ATR", BG, GREEN)
+
+        // Assistant summary
+        string assistantText = smartBSLSweep ? f_t("Снята BSL с повышенным объёмом. Ждите подтверждения структуры.", "Yuqori hajm bilan BSL olindi. Struktura tasdigʻini kuting.") : smartSSLSweep ? f_t("Снята SSL с повышенным объёмом. Ждите подтверждения структуры.", "Yuqori hajm bilan SSL olindi. Struktura tasdigʻini kuting.") : willSignal == 1 ? f_t("Williams %R вышел из перепроданности. BUY-кандидат, проверьте структуру.", "Williams %R oversold hududidan chiqdi. BUY nomzod, strukturani tekshiring.") : willSignal == -1 ? f_t("Williams %R вышел из перекупленности. SELL-кандидат, проверьте структуру.", "Williams %R overbought hududidan chiqdi. SELL nomzod, strukturani tekshiring.") : flowDirection == 1 ? f_t("Оценочный поток объёма положительный. Следите за BSL и BOS.", "Hisobiy hajm oqimi ijobiy. BSL va BOS ni kuzating.") : flowDirection == -1 ? f_t("Оценочный поток объёма отрицательный. Следите за SSL и BOS.", "Hisobiy hajm oqimi salbiy. SSL va BOS ni kuzating.") : f_t("Поток смешанный. Ожидайте подтверждения структуры и объёма.", "Oqim aralash. Struktura va hajm tasdigʻini kuting.")
+        f_cell(unifiedDash, 0, 22, "AI FLOW ASSISTANT", HEADER, color.white)
+        f_cell(unifiedDash, 1, 22, assistantText, BG, color.white)
+        f_cell(unifiedDash, 2, 22, "NOTE", PANEL, color.white)
+        f_cell(unifiedDash, 3, 22, "DELTA ESTIMATE", BG, MUTED)
+        f_cell(unifiedDash, 4, 22, "NO REAL L2", BG, ORANGE)
+        f_cell(unifiedDash, 5, 22, "LIVE CHART DATA", PANEL, color.white)
+        f_cell(unifiedDash, 6, 22, "NO GUARANTEE", BG, MUTED)
+        f_cell(unifiedDash, 7, 22, "RU / UZ", BG, MUTED)
+
+        // Pivot levels in the same dashboard
+        f_cell(unifiedDash, 0, 24, "PIVOT LEVELS", HEADER, color.white)
+        f_cell(unifiedDash, 1, 24, "CLASSIC", HEADER, color.white)
+        f_cell(unifiedDash, 2, 24, "FIBONACCI", HEADER, color.white)
+        f_cell(unifiedDash, 3, 24, "CAMARILLA", HEADER, color.white)
+        f_cell(unifiedDash, 4, 24, "WOODIE", HEADER, color.white)
+        f_cell(unifiedDash, 5, 24, "DEMARK", HEADER, color.white)
+        f_cell(unifiedDash, 6, 24, "LEVEL", HEADER, color.white)
+        f_cell(unifiedDash, 7, 24, "SOURCE", HEADER, color.white)
+        string[] rowNames = array.from("R3", "R2", "R1", "PIVOT", "S1", "S2", "S3")
+        float[] classicVals = array.from(cr3, cr2, cr1, cp, cs1, cs2, cs3)
+        float[] fibVals = array.from(fr3, fr2, fr1, fp, fs1, fs2, fs3)
+        float[] camVals = array.from(camR3, camR2, camR1, camP, camS1, camS2, camS3)
+        float[] woodVals = array.from(woodR3, woodR2, woodR1, woodP, woodS1, woodS2, woodS3)
+        float[] demVals = array.from(demR3, demR2, demR1, demP, demS1, demS2, demS3)
+        for i = 0 to 6
+            int row = i + 25
+            color levelColor = i < 3 ? RED : i == 3 ? ORANGE : GREEN
+            f_cell(unifiedDash, 0, row, array.get(rowNames, i), PANEL, color.white)
+            f_cell(unifiedDash, 1, row, str.tostring(array.get(classicVals, i), format.mintick), BG, levelColor)
+            f_cell(unifiedDash, 2, row, str.tostring(array.get(fibVals, i), format.mintick), BG, levelColor)
+            f_cell(unifiedDash, 3, row, str.tostring(array.get(camVals, i), format.mintick), BG, levelColor)
+            f_cell(unifiedDash, 4, row, str.tostring(array.get(woodVals, i), format.mintick), BG, levelColor)
+            f_cell(unifiedDash, 5, row, str.tostring(array.get(demVals, i), format.mintick), BG, levelColor)
+            f_cell(unifiedDash, 6, row, "D1", PANEL, MUTED)
+            f_cell(unifiedDash, 7, row, syminfo.ticker, PANEL, MUTED)
+        f_cell(unifiedDash, 0, 33, "Previous daily candle", PANEL, MUTED)
+        f_cell(unifiedDash, 1, 33, "MTF + FLOW", PANEL, MUTED)
+        f_cell(unifiedDash, 2, 33, "RULE-BASED", PANEL, MUTED)
+        f_cell(unifiedDash, 3, 33, "NO REAL ORDER BOOK", PANEL, ORANGE)
+        f_cell(unifiedDash, 4, 33, "ESTIMATED DATA", PANEL, MUTED)
+        f_cell(unifiedDash, 5, 33, "RU / UZ", PANEL, MUTED)
+        f_cell(unifiedDash, 6, 33, "PINE v6", PANEL, MUTED)
+        f_cell(unifiedDash, 7, 33, "2.0", PANEL, MUTED)
+    else
+        table.clear(unifiedDash, 0, 0, 7, 33)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ALERTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+alertcondition(e1m == 1 or e3m == 1 or e5m == 1 or e15m == 1 or e30m == 1 or e45m == 1 or e60m == 1, "MTF BOS UP", "Bullish BOS detected on one of the tracked timeframes.")
+alertcondition(e1m == 2 or e3m == 2 or e5m == 2 or e15m == 2 or e30m == 2 or e45m == 2 or e60m == 2, "MTF BOS DOWN", "Bearish BOS detected on one of the tracked timeframes.")
+alertcondition(e1m == 3 or e3m == 3 or e5m == 3 or e15m == 3 or e30m == 3 or e45m == 3 or e60m == 3, "MTF CHoCH UP", "Bullish CHoCH detected on one of the tracked timeframes.")
+alertcondition(e1m == 4 or e3m == 4 or e5m == 4 or e15m == 4 or e30m == 4 or e45m == 4 or e60m == 4, "MTF CHoCH DOWN", "Bearish CHoCH detected on one of the tracked timeframes.")
+alertcondition(sslSweep, "SSL Liquidity Sweep", "Sell-side liquidity sweep detected on chart timeframe.")
+alertcondition(bslSweep, "BSL Liquidity Sweep", "Buy-side liquidity sweep detected on chart timeframe.")
+alertcondition(falseUp or falseDown, "Possible False Breakout", "Possible false breakout detected. Wait for candle confirmation.")
+
+alertcondition(willBuy and barstate.isconfirmed, "Williams %R BUY", "Williams %R crossed back above -80: possible bullish reversal signal.")
+alertcondition(willSell and barstate.isconfirmed, "Williams %R SELL", "Williams %R crossed back below -20: possible bearish reversal signal.")
+alertcondition(willFractalBuy and barstate.isconfirmed, "Williams Fractal BUY", "Price broke above the last confirmed Williams fractal high.")
+alertcondition(willFractalSell and barstate.isconfirmed, "Williams Fractal SELL", "Price broke below the last confirmed Williams fractal low.")
+
+alertcondition(volumeSurge and barstate.isconfirmed, "Volume Surge", "Relative volume exceeded the configured threshold.")
+alertcondition(smartBSLSweep and barstate.isconfirmed, "Smart BSL Sweep", "BSL sweep with elevated relative volume detected.")
+alertcondition(smartSSLSweep and barstate.isconfirmed, "Smart SSL Sweep", "SSL sweep with elevated relative volume detected.")
+alertcondition(flowDirection == 1 and ta.crossover(deltaPct, 8) and barstate.isconfirmed, "Positive Order Flow Estimate", "Estimated candle-volume flow turned positive.")
+alertcondition(flowDirection == -1 and ta.crossunder(deltaPct, -8) and barstate.isconfirmed, "Negative Order Flow Estimate", "Estimated candle-volume flow turned negative.")
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ABUTRADE FX WEBHOOK FEED
+// Sends confirmed-bar analytics only. It does not execute or place trades.
+// Create a TradingView alert using: "Any alert() function call".
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+groupBridge = "ABUTRADE FX Website Bridge"
+enableWebsiteFeed = input.bool(true, "Send website analytics JSON", group=groupBridge)
+
+string structureEvent = e15m == 1 ? "BOS_UP" : e15m == 2 ? "BOS_DOWN" : e15m == 3 ? "CHOCH_UP" : e15m == 4 ? "CHOCH_DOWN" : "NONE"
+string liquidityEvent = bslSweep ? "BSL_SWEEP" : sslSweep ? "SSL_SWEEP" : "NONE"
+string m1State = d1m > 0 ? "UP" : d1m < 0 ? "DOWN" : "NEUTRAL"
+string m5State = d5m > 0 ? "UP" : d5m < 0 ? "DOWN" : "NEUTRAL"
+string m15State = d15m > 0 ? "UP" : d15m < 0 ? "DOWN" : "NEUTRAL"
+string m30State = d30m > 0 ? "UP" : d30m < 0 ? "DOWN" : "NEUTRAL"
+string h1State = d60m > 0 ? "UP" : d60m < 0 ? "DOWN" : "NEUTRAL"
+
+if enableWebsiteFeed and barstate.isconfirmed
+    string payload = '{"symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","structure":"' + structureEvent + '","liquidity":"' + liquidityEvent + '","williams_r":' + str.tostring(wpr, "#.00") + ',"delta_estimate":' + str.tostring(deltaPct, "#.00") + ',"mtf":{"M1":"' + m1State + '","M5":"' + m5State + '","M15":"' + m15State + '","M30":"' + m30State + '","H1":"' + h1State + '"}}'
+    alert(payload, alert.freq_once_per_bar_close)
