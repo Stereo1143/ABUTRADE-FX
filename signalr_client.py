@@ -41,6 +41,7 @@ async def start_signalr():
         retry_multiplier=2,
     )
 
+   
     async def on_open():
         signalr_state.update({
             "status": "connected",
@@ -50,12 +51,29 @@ async def start_signalr():
 
         logger.info("BiQuote SignalR connected")
 
-        await client.send("Subscribe", [["XAUUSD"]])
+        try:
+            logger.info("Sending tick subscription")
+            await client.send("Subscribe", [["XAUUSD"]])
+            logger.info("Tick subscription request sent")
 
-        for interval in INTERVALS:
-            await client.send(
-                "SubscribeCandles",
-                [["XAUUSD"], interval]
+            for interval in INTERVALS:
+                logger.info(
+                    "Sending candle subscription: %s",
+                    interval
+                )
+                await client.send(
+                    "SubscribeCandles",
+                    [["XAUUSD"], interval]
+                )
+                logger.info(
+                    "Candle subscription request sent: %s",
+                    interval
+                )
+
+        except Exception as error:
+            signalr_state["error"] = str(error)
+            logger.exception("Subscription request failed")
+
             )
 
     async def on_close():
