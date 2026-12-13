@@ -4,7 +4,6 @@ from typing import Any
 
 import httpx
 
-
 API_URL = "https://api.goldprice.dev/v1/prices"
 TIMEOUT = 15.0
 
