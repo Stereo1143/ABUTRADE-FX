@@ -10,24 +10,29 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict
 
 from database import check_database
 from data_sources import fetch_ohlc, DataSourceError
 from data_health import build_data_health
 from goldprice_source import fetch_gold_price, GoldPriceError
+
 from historical_data_lab import (
     validate_csv,
     HistoricalDataError,
 )
+
 from historical_storage import (
     save_historical_import,
     get_historical_candles,
     get_historical_statistics,
     get_historical_quality,
 )
+
 from indicator_engine import analyze_market
+
 from signalr_client import (
     start_signalr,
     signalr_state,
@@ -44,6 +49,8 @@ BASE_DIR = Path(__file__).resolve().parent
 
 logger = logging.getLogger(__name__)
 
+API_VERSION = "3.6.0"
+
 WEBHOOK_TOKEN = os.getenv("ABUTRADE_WEBHOOK_TOKEN", "")
 
 MAX_CANDLES = 2000
@@ -58,6 +65,42 @@ market_candles: dict[str, list[dict[str, float]]] = {}
 
 
 # --------------------------------------------------
+# RESPONSE MODELS
+# --------------------------------------------------
+
+class HistoricalCandleResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int
+    symbol: str
+    timeframe: str
+    time: float
+
+    open: float
+    high: float
+    low: float
+    close: float
+
+    volume: float | None = None
+    tick_volume: int | None = None
+
+    source: str
+    import_id: int | None = None
+
+
+class HistoricalDataResponse(BaseModel):
+    status: str
+    symbol: str
+    timeframe: str
+    count: int
+
+    candles: list[HistoricalCandleResponse]
+
+    source: str
+    note: str
+
+
+# --------------------------------------------------
 # APPLICATION LIFESPAN
 # --------------------------------------------------
 
@@ -65,15 +108,17 @@ market_candles: dict[str, list[dict[str, float]]] = {}
 async def lifespan(app: FastAPI):
     signalr_task = asyncio.create_task(start_signalr())
 
-    logger.info("ABUTRADE FX started")
+    logger.info("ABUTRADE FX %s started", API_VERSION)
 
     try:
         yield
+
     finally:
         signalr_task.cancel()
 
         try:
             await signalr_task
+
         except asyncio.CancelledError:
             pass
 
@@ -82,7 +127,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ABUTRADE FX API",
-    version="3.5.0",
+    description=(
+        "Historical market data storage, "
+        "validation and educational diagnostics."
+    ),
+    version=API_VERSION,
     lifespan=lifespan,
 )
 
@@ -92,6 +141,7 @@ app = FastAPI(
 # --------------------------------------------------
 
 def check_token(token: str):
+
     if not WEBHOOK_TOKEN:
         raise HTTPException(
             status_code=503,
@@ -106,6 +156,7 @@ def check_token(token: str):
 
 
 def validate_symbol(symbol: str):
+
     if (
         not isinstance(symbol, str)
         or not symbol.strip()
@@ -120,6 +171,7 @@ def validate_symbol(symbol: str):
 
 
 def validate_timeframe(timeframe: str):
+
     if timeframe not in ALLOWED_TIMEFRAMES:
         raise HTTPException(
             status_code=400,
@@ -130,6 +182,7 @@ def validate_timeframe(timeframe: str):
 
 
 def clean_candle(data: dict):
+
     if not isinstance(data, dict):
         raise HTTPException(
             status_code=400,
@@ -145,6 +198,7 @@ def clean_candle(data: dict):
             "close": float(data["close"]),
             "volume": float(data.get("volume", 0)),
         }
+
     except (KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=400,
@@ -183,6 +237,7 @@ def store_candle(
     timeframe: str,
     candle: dict,
 ):
+
     key = f"{symbol}:{timeframe}"
 
     candles = market_candles.setdefault(key, [])
@@ -198,6 +253,7 @@ def store_candle(
 
     if existing_index is not None:
         candles[existing_index] = candle
+
     else:
         candles.append(candle)
 
@@ -209,6 +265,7 @@ def store_candle(
 
 
 def validate_csv_payload(payload: dict):
+
     if not isinstance(payload, dict):
         raise HTTPException(
             status_code=400,
@@ -238,11 +295,14 @@ def validate_csv_payload(payload: dict):
 
 @app.get("/api/health")
 def health():
+
     return {
         "status": "ok",
         "project": "ABUTRADE FX",
-        "version": "3.5.0",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "version": API_VERSION,
+        "timestamp": datetime.now(
+            timezone.utc
+        ).isoformat(),
     }
 
 
@@ -252,8 +312,10 @@ def health():
 
 @app.get("/api/database/health")
 def database_health():
+
     try:
         return check_database()
+
     except Exception:
         logger.exception("Database health check failed")
 
@@ -271,13 +333,8 @@ def database_health():
 async def data_source(
     symbol: str = "XAUUSD",
     interval: str = "15m",
-    limit: int = 200,
+    limit: int = Query(default=200, ge=1, le=MAX_CANDLES),
 ):
-    if not 1 <= limit <= MAX_CANDLES:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid candle limit",
-        )
 
     try:
         return await fetch_ohlc(
@@ -285,6 +342,7 @@ async def data_source(
             interval=interval,
             limit=limit,
         )
+
     except DataSourceError:
         raise HTTPException(
             status_code=502,
@@ -298,6 +356,7 @@ async def data_source(
 
 @app.get("/api/signalr")
 def signalr_status():
+
     return {
         "connection": signalr_state,
         "symbol": "XAUUSD",
@@ -314,6 +373,7 @@ def signalr_status():
 
 @app.get("/api/market-state")
 def market_state():
+
     if not latest_state:
         return {
             "status": "waiting",
@@ -332,6 +392,7 @@ def get_candles(
     symbol: str = "XAUUSD",
     timeframe: str = "15",
 ):
+
     symbol = validate_symbol(symbol)
 
     candles = market_candles.get(
@@ -356,10 +417,12 @@ async def receive_webhook(
     token: str,
     request: Request,
 ):
+
     check_token(token)
 
     try:
         payload = await request.json()
+
     except Exception:
         raise HTTPException(
             status_code=400,
@@ -411,8 +474,15 @@ async def receive_webhook(
 
     if all(
         key in payload
-        for key in ("time", "open", "high", "low", "close")
+        for key in (
+            "time",
+            "open",
+            "high",
+            "low",
+            "close",
+        )
     ):
+
         candle = clean_candle(payload)
 
         candle_count = store_candle(
@@ -442,6 +512,7 @@ async def indicators(
     symbol: str = "XAUUSD",
     interval: str = "15m",
 ):
+
     try:
         data = await fetch_ohlc(
             symbol=symbol,
@@ -467,6 +538,7 @@ async def forecast(
     symbol: str = "XAUUSD",
     timeframe: str = "15",
 ):
+
     interval_map = {
         "1": "1m",
         "5": "5m",
@@ -490,6 +562,7 @@ async def forecast(
             interval=interval,
             limit=200,
         )
+
     except DataSourceError:
         raise HTTPException(
             status_code=502,
@@ -497,7 +570,9 @@ async def forecast(
         )
 
     candles_count = data["count"]
+
     fresh = data["fresh"]
+
     enough_data = candles_count >= 100
 
     analysis_allowed = (
@@ -508,10 +583,13 @@ async def forecast(
 
     if not candles_count:
         status = "waiting"
+
     elif not fresh:
         status = "stale"
+
     elif not enough_data:
         status = "insufficient_data"
+
     else:
         status = "data_ready"
 
@@ -548,8 +626,10 @@ async def forecast(
 
 @app.get("/api/goldprice-test")
 async def goldprice_test():
+
     try:
         return await fetch_gold_price()
+
     except GoldPriceError:
         raise HTTPException(
             status_code=502,
@@ -563,6 +643,7 @@ async def goldprice_test():
 
 @app.get("/api/data-health")
 async def data_health():
+
     biquote_result, goldprice_result = await asyncio.gather(
         fetch_ohlc(
             symbol="XAUUSD",
@@ -574,6 +655,7 @@ async def data_health():
     )
 
     if isinstance(biquote_result, Exception):
+
         logger.warning(
             "BiQuote health request failed: %s",
             type(biquote_result).__name__,
@@ -588,6 +670,7 @@ async def data_health():
         }
 
     if isinstance(goldprice_result, Exception):
+
         logger.warning(
             "GoldPrice health request failed: %s",
             type(goldprice_result).__name__,
@@ -622,6 +705,7 @@ async def data_health():
 
 @app.post("/api/historical-data/validate")
 async def historical_data_validate(payload: dict):
+
     csv_content = validate_csv_payload(payload)
 
     try:
@@ -644,6 +728,7 @@ async def historical_data_validate(payload: dict):
 
 @app.post("/api/historical-data/import")
 async def historical_data_import(payload: dict):
+
     csv_content = validate_csv_payload(payload)
 
     symbol = payload.get("symbol", "XAUUSD")
@@ -690,22 +775,23 @@ async def historical_data_import(payload: dict):
 # HISTORICAL DATA READ FROM NEON
 # --------------------------------------------------
 
-@app.get("/api/historical-data")
+@app.get(
+    "/api/historical-data",
+    response_model=HistoricalDataResponse,
+    summary="Read historical data",
+    description="Reads historical candles from Neon PostgreSQL.",
+)
 def historical_data_read(
     symbol: str = "XAUUSD",
     timeframe: str = "15m",
-    limit: int = 500,
+    limit: int = Query(default=500, ge=1, le=10000),
     start: datetime | None = None,
     end: datetime | None = None,
 ):
-    symbol = validate_symbol(symbol)
-    timeframe = validate_timeframe(timeframe)
 
-    if not 1 <= limit <= 10000:
-        raise HTTPException(
-            status_code=400,
-            detail="Limit must be between 1 and 10000",
-        )
+    symbol = validate_symbol(symbol)
+
+    timeframe = validate_timeframe(timeframe)
 
     if start and end and start > end:
         raise HTTPException(
@@ -751,8 +837,12 @@ def historical_data_read(
 # HISTORICAL DATA STATISTICS
 # --------------------------------------------------
 
-@app.get("/api/historical-data/statistics")
+@app.get(
+    "/api/historical-data/statistics",
+    summary="Historical data statistics",
+)
 def historical_data_statistics():
+
     try:
         return get_historical_statistics()
 
@@ -771,11 +861,15 @@ def historical_data_statistics():
 # HISTORICAL DATA QUALITY
 # --------------------------------------------------
 
-@app.get("/api/historical-data/quality")
+@app.get(
+    "/api/historical-data/quality",
+    summary="Historical data quality diagnostics",
+)
 def historical_data_quality(
     symbol: str | None = None,
     timeframe: str | None = None,
 ):
+
     if symbol is not None:
         symbol = validate_symbol(symbol)
 
