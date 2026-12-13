@@ -1,8 +1,13 @@
 
+import logging
 import os
+
 from datetime import datetime, timezone
 
 import psycopg
+
+
+logger = logging.getLogger(__name__)
 
 
 ALLOWED_TIMEFRAMES = {
@@ -27,7 +32,15 @@ def save_historical_import(
     database_url = os.getenv("DATABASE_URL")
 
     if not database_url:
-        raise RuntimeError("DATABASE_URL is not configured")
+        raise RuntimeError(
+            "DATABASE_URL is not configured"
+        )
+
+    if not isinstance(symbol, str):
+        raise ValueError("Invalid symbol")
+
+    if not isinstance(timeframe, str):
+        raise ValueError("Invalid timeframe")
 
     symbol = symbol.strip().upper()
     timeframe = timeframe.strip()
@@ -38,183 +51,211 @@ def save_historical_import(
     if timeframe not in ALLOWED_TIMEFRAMES:
         raise ValueError("Unsupported timeframe")
 
+    if not isinstance(candles, list):
+        raise ValueError("Candles must be a list")
+
     source = "user_uploaded_csv"
 
-    with psycopg.connect(
-        database_url,
-        connect_timeout=10,
-    ) as conn:
-
-        with conn.cursor() as cur:
-
-            # Serialize ID allocation between imports.
-            cur.execute(
-                "SELECT pg_advisory_xact_lock(73421901)"
+    try:
+        timestamps = [
+            datetime.fromtimestamp(
+                float(candle["time"]),
+                tz=timezone.utc,
             )
+            for candle in candles
+        ]
 
-            cur.execute(
-                "SELECT COALESCE(MAX(id), 0) + 1 "
-                "FROM historical_imports"
-            )
-            import_id = cur.fetchone()[0]
+        first_time = min(timestamps) if timestamps else None
+        last_time = max(timestamps) if timestamps else None
 
-            cur.execute(
-                "SELECT COALESCE(MAX(id), 0) + 1 "
-                "FROM historical_candles"
-            )
-            next_candle_id = cur.fetchone()[0]
+        rows_valid = len(candles)
 
-            timestamps = [
-                datetime.fromtimestamp(
-                    float(candle["time"]),
-                    tz=timezone.utc,
-                )
-                for candle in candles
-            ]
+        rows_total = (
+            rows_valid
+            + rows_invalid
+            + duplicates
+        )
 
-            first_time = min(timestamps) if timestamps else None
-            last_time = max(timestamps) if timestamps else None
+        with psycopg.connect(
+            database_url,
+            connect_timeout=10,
+        ) as conn:
 
-            rows_valid = len(candles)
-            rows_total = (
-                rows_valid
-                + rows_invalid
-                + duplicates
-            )
+            with conn.cursor() as cur:
 
-            cur.execute(
-                """
-                INSERT INTO historical_imports (
-                    id,
-                    symbol,
-                    timeframe,
-                    source,
-                    file_name,
-                    status,
-                    rows_total,
-                    rows_valid,
-                    rows_invalid,
-                    duplicates,
-                    possible_gaps,
-                    first_candle_at,
-                    last_candle_at,
-                    notes
-                )
-                VALUES (
-                    %s, %s, %s, %s, %s,
-                    'received',
-                    %s, %s, %s, %s, %s,
-                    %s, %s, %s
-                )
-                """,
-                (
-                    import_id,
-                    symbol,
-                    timeframe,
-                    source,
-                    file_name,
-                    rows_total,
-                    rows_valid,
-                    rows_invalid,
-                    duplicates,
-                    possible_gaps,
-                    first_time,
-                    last_time,
-                    "CSV historical data import",
-                ),
-            )
-
-            inserted = 0
-
-            for index, candle in enumerate(candles):
-                candle_time = datetime.fromtimestamp(
-                    float(candle["time"]),
-                    tz=timezone.utc,
+                cur.execute(
+                    "SELECT pg_advisory_xact_lock(73421901)"
                 )
 
                 cur.execute(
                     """
-                    INSERT INTO historical_candles (
+                    SELECT COALESCE(MAX(id), 0) + 1
+                    FROM public.historical_imports
+                    """
+                )
+
+                import_id = cur.fetchone()[0]
+
+                cur.execute(
+                    """
+                    SELECT COALESCE(MAX(id), 0) + 1
+                    FROM public.historical_candles
+                    """
+                )
+
+                next_candle_id = cur.fetchone()[0]
+
+                cur.execute(
+                    """
+                    INSERT INTO public.historical_imports (
                         id,
                         symbol,
                         timeframe,
-                        candle_time,
-                        open,
-                        high,
-                        low,
-                        close,
-                        volume,
-                        tick_volume,
                         source,
-                        import_id
+                        file_name,
+                        status,
+                        rows_total,
+                        rows_valid,
+                        rows_invalid,
+                        duplicates,
+                        possible_gaps,
+                        first_candle_at,
+                        last_candle_at,
+                        notes
                     )
                     VALUES (
-                        %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        NULL, NULL, %s, %s
+                        %s, %s, %s, %s, %s,
+                        'received',
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s
                     )
-                    ON CONFLICT (
-                        symbol,
-                        timeframe,
-                        candle_time,
-                        source
-                    )
-                    DO NOTHING
                     """,
                     (
-                        next_candle_id + index,
+                        import_id,
                         symbol,
                         timeframe,
-                        candle_time,
-                        candle["open"],
-                        candle["high"],
-                        candle["low"],
-                        candle["close"],
                         source,
+                        file_name,
+                        rows_total,
+                        rows_valid,
+                        rows_invalid,
+                        duplicates,
+                        possible_gaps,
+                        first_time,
+                        last_time,
+                        "CSV historical data import",
+                    ),
+                )
+
+                inserted = 0
+
+                for index, candle in enumerate(candles):
+
+                    candle_time = datetime.fromtimestamp(
+                        float(candle["time"]),
+                        tz=timezone.utc,
+                    )
+
+                    cur.execute(
+                        """
+                        INSERT INTO public.historical_candles (
+                            id,
+                            symbol,
+                            timeframe,
+                            candle_time,
+                            open,
+                            high,
+                            low,
+                            close,
+                            volume,
+                            tick_volume,
+                            source,
+                            import_id
+                        )
+                        VALUES (
+                            %s, %s, %s, %s,
+                            %s, %s, %s, %s,
+                            NULL, NULL, %s, %s
+                        )
+                        ON CONFLICT (
+                            symbol,
+                            timeframe,
+                            candle_time,
+                            source
+                        )
+                        DO NOTHING
+                        """,
+                        (
+                            next_candle_id + index,
+                            symbol,
+                            timeframe,
+                            candle_time,
+                            candle["open"],
+                            candle["high"],
+                            candle["low"],
+                            candle["close"],
+                            source,
+                            import_id,
+                        ),
+                    )
+
+                    inserted += cur.rowcount
+
+                if rows_valid == 0:
+                    status = "failed"
+
+                elif inserted == rows_valid:
+                    status = "imported"
+
+                else:
+                    status = "partial"
+
+                cur.execute(
+                    """
+                    UPDATE public.historical_imports
+                    SET
+                        status = %s,
+                        completed_at = NOW(),
+                        notes = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        status,
+                        (
+                            f"Inserted {inserted} "
+                            f"of {rows_valid} validated rows"
+                        ),
                         import_id,
                     ),
                 )
 
-                inserted += cur.rowcount
+        return {
+            "status": status,
+            "import_id": import_id,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "rows_total": rows_total,
+            "rows_valid": rows_valid,
+            "rows_inserted": inserted,
+            "rows_invalid": rows_invalid,
+            "duplicates": duplicates,
+            "possible_gaps": possible_gaps,
+            "first_candle_at": (
+                first_time.isoformat()
+                if first_time else None
+            ),
+            "last_candle_at": (
+                last_time.isoformat()
+                if last_time else None
+            ),
+        }
 
-            if rows_valid == 0:
-                status = "failed"
-            elif inserted == rows_valid:
-                status = "imported"
-            else:
-                status = "partial"
+    except Exception as exc:
 
-            cur.execute(
-                """
-                UPDATE historical_imports
-                SET
-                    status = %s,
-                    completed_at = NOW(),
-                    notes = %s
-                WHERE id = %s
-                """,
-                (
-                    status,
-                    f"Inserted {inserted} of {rows_valid} validated rows",
-                    import_id,
-                ),
-            )
+        logger.exception(
+            "Historical storage error: type=%s sqlstate=%s",
+            type(exc).__name__,
+            getattr(exc, "sqlstate", None),
+        )
 
-    return {
-        "status": status,
-        "import_id": import_id,
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "rows_total": rows_total,
-        "rows_valid": rows_valid,
-        "rows_inserted": inserted,
-        "rows_invalid": rows_invalid,
-        "duplicates": duplicates,
-        "possible_gaps": possible_gaps,
-        "first_candle_at": (
-            first_time.isoformat() if first_time else None
-        ),
-        "last_candle_at": (
-            last_time.isoformat() if last_time else None
-        ),
-    }
+        raise
