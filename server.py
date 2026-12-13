@@ -511,52 +511,22 @@ async def data_health():
 # --------------------------------------------------
 
 @app.post("/api/historical-data/validate")
-async def historical_data_validate(request: Request):
-    content_length = request.headers.get("content-length")
+async def historical_data_validate(payload: dict):
+    try:
+        csv_content = payload.get("csv")
 
-    if content_length:
-        try:
-            if int(content_length) > MAX_CSV_CHARS:
-                raise HTTPException(
-                    status_code=413,
-                    detail="CSV request is too large",
-                )
-        except ValueError:
+        if not isinstance(csv_content, str):
             raise HTTPException(
                 status_code=400,
-                detail="Invalid Content-Length",
+                detail="CSV text required"
             )
 
-    try:
-        payload = await request.json()
+        if len(csv_content) > MAX_CSV_CHARS:
+            raise HTTPException(
+                status_code=413,
+                detail="CSV file too large"
+            )
 
-    except Exception:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid JSON",
-        )
-
-    if not isinstance(payload, dict):
-        raise HTTPException(
-            status_code=400,
-            detail="JSON object required",
-        )
-
-    csv_content = payload.get("csv")
-
-    if not isinstance(csv_content, str):
-        raise HTTPException(
-            status_code=400,
-            detail="CSV text required",
-        )
-
-    if len(csv_content) > MAX_CSV_CHARS:
-        raise HTTPException(
-            status_code=413,
-            detail="CSV content is too large",
-        )
-
-    try:
         result = validate_csv(csv_content)
         result.pop("candles", None)
 
@@ -565,7 +535,7 @@ async def historical_data_validate(request: Request):
     except HistoricalDataError as exc:
         raise HTTPException(
             status_code=400,
-            detail=str(exc),
+            detail=str(exc)
         )
 
 
