@@ -1,5 +1,6 @@
 
 import os
+import math
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,17 +16,56 @@ WEBHOOK_TOKEN = os.getenv("ABUTRADE_WEBHOOK_TOKEN", "")
 latest_state: dict[str, Any] = {}
 market_candles: dict[str, list[dict[str, float]]] = {}
 
-app = FastAPI(title="ABUTRADE FX API", version="2.0.0")
+MAX_CANDLES = 2000
+
+app = FastAPI(title="ABUTRADE FX API", version="3.0.0")
 
 
 def check_token(token: str):
     if not WEBHOOK_TOKEN:
-        raise HTTPException(
-            status_code=503,
-            detail="Webhook token is not configured"
-        )
+        raise HTTPException(503, "Webhook token is not configured")
     if not secrets.compare_digest(token, WEBHOOK_TOKEN):
-        raise HTTPException(status_code=403, detail="Invalid token")
+        raise HTTPException(403, "Invalid token")
+
+
+def clean_candle(data: dict):
+    try:
+        item = {
+            "time": float(data["time"]),
+            "open": float(data["open"]),
+            "high": float(data["high"]),
+            "low": float(data["low"]),
+            "close": float(data["close"]),
+            "volume": float(data.get("volume", 0))
+        }
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "Invalid OHLCV fields")
+
+    if not all(math.isfinite(v) for v in item.values()):
+        raise HTTPException(400, "Non-finite candle value")
+
+    if (
+        item["high"] < max(item["open"], item["close"], item["low"])
+        or item["low"] > min(item["open"], item["close"], item["high"])
+        or item["volume"] < 0
+    ):
+        raise HTTPException(400, "Invalid OHLCV range")
+
+    return item
+
+
+def store_candle(symbol: str, timeframe: str, candle: dict):
+    key = f"{symbol}:{timeframe}"
+    candles = market_candles.setdefault(key, [])
+
+    # Update the candle if the same timestamp arrives again.
+    if candles and candles[-1]["time"] == candle["time"]:
+        candles[-1] = candle
+    else:
+        candles.append(candle)
+
+    market_candles[key] = candles[-MAX_CANDLES:]
+    return len(market_candles[key])
 
 
 @app.get("/api/health")
@@ -33,7 +73,7 @@ def health():
     return {
         "status": "ok",
         "project": "ABUTRADE FX",
-        "version": "2.0.0"
+        "version": "3.0.0"
     }
 
 
@@ -46,9 +86,7 @@ def market_state():
 
 @app.get("/api/candles")
 def get_candles(symbol: str = "XAUUSD", timeframe: str = "15"):
-    key = f"{symbol}:{timeframe}"
-    candles = market_candles.get(key, [])
-
+    candles = market_candles.get(f"{symbol}:{timeframe}", [])
     return {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -64,145 +102,71 @@ async def receive_webhook(token: str, request: Request):
     try:
         payload = await request.json()
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
+        raise HTTPException(400, "Invalid JSON")
 
     if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="JSON object required")
+        raise HTTPException(400, "JSON object required")
+
+    symbol = payload.get("symbol")
+    timeframe = payload.get("timeframe")
+
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise HTTPException(400, "Invalid symbol")
+
+    if not isinstance(timeframe, str) or not timeframe.strip():
+        raise HTTPException(400, "Invalid timeframe")
 
     allowed = {
-        "symbol", "timeframe", "structure", "liquidity",
-        "williams_r", "delta_estimate", "mtf"
+        "symbol", "timeframe", "trend_h1", "trend_m15",
+        "structure", "liquidity"
     }
 
-    cleaned = {
-        key: payload[key]
-        for key in allowed
-        if key in payload
-    }
-
+    cleaned = {k: payload[k] for k in allowed if k in payload}
     cleaned["received_at"] = datetime.now(timezone.utc).isoformat()
+
+    candle_count = None
+
+    # Store a candle when OHLCV fields are present.
+    if all(k in payload for k in ("time", "open", "high", "low", "close")):
+        candle = clean_candle(payload)
+        candle_count = store_candle(
+            symbol.strip(),
+            timeframe.strip(),
+            candle
+        )
 
     latest_state.clear()
     latest_state.update(cleaned)
 
     return {
         "status": "received",
-        "received_at": cleaned["received_at"]
-    }
-
-
-@app.post("/api/candles/{token}")
-async def receive_candles(token: str, request: Request):
-    check_token(token)
-
-    try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
-
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="JSON object required")
-
-    symbol = payload.get("symbol")
-    timeframe = payload.get("timeframe")
-    candles = payload.get("candles")
-
-    if not isinstance(symbol, str) or not symbol.strip():
-        raise HTTPException(status_code=400, detail="Invalid symbol")
-
-    if not isinstance(timeframe, str) or not timeframe.strip():
-        raise HTTPException(status_code=400, detail="Invalid timeframe")
-
-    if not isinstance(candles, list) or not candles:
-        raise HTTPException(status_code=400, detail="Candles list required")
-
-    if len(candles) > 1000:
-        raise HTTPException(status_code=400, detail="Maximum 1000 candles")
-
-    cleaned_candles = []
-
-    for candle in candles:
-        if not isinstance(candle, dict):
-            raise HTTPException(status_code=400, detail="Invalid candle")
-
-        try:
-            item = {
-                "time": float(candle["time"]),
-                "open": float(candle["open"]),
-                "high": float(candle["high"]),
-                "low": float(candle["low"]),
-                "close": float(candle["close"]),
-                "volume": float(candle.get("volume", 0))
-            }
-        except (KeyError, TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="Invalid OHLCV fields")
-
-        values = [
-            item["time"], item["open"], item["high"],
-            item["low"], item["close"], item["volume"]
-        ]
-
-        if not all(map(lambda x: abs(x) != float("inf") and x == x, values)):
-            raise HTTPException(status_code=400, detail="Non-finite candle value")
-
-        if (
-            item["high"] < max(item["open"], item["close"], item["low"])
-            or item["low"] > min(item["open"], item["close"], item["high"])
-            or item["volume"] < 0
-        ):
-            raise HTTPException(status_code=400, detail="Invalid OHLCV range")
-
-        cleaned_candles.append(item)
-
-    key = f"{symbol.strip()}:{timeframe.strip()}"
-    market_candles[key] = cleaned_candles
-
-    return {
-        "status": "received",
         "symbol": symbol,
         "timeframe": timeframe,
-        "candles_received": len(cleaned_candles)
+        "candles_stored": candle_count,
+        "received_at": cleaned["received_at"]
     }
 
 
 @app.get("/api/forecast")
 def forecast(symbol: str = "XAUUSD", timeframe: str = "15"):
-    key = f"{symbol}:{timeframe}"
-    candles = market_candles.get(key, [])
-
-    if len(candles) < 100:
-        return {
-            "status": "waiting",
-            "reason": "At least 100 candles are required for initial analysis",
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "candles_available": len(candles),
-            "horizon": 10,
-            "models": {
-                "structure": "waiting",
-                "liquidity": "waiting",
-                "momentum": "waiting",
-                "volatility": "waiting",
-                "machine_learning": "not_trained"
-            },
-            "scenarios": None
-        }
+    candles = market_candles.get(f"{symbol}:{timeframe}", [])
 
     return {
-        "status": "data_ready",
-        "message": "Historical data received. Forecast models are not yet validated.",
+        "status": "waiting" if len(candles) < 100 else "data_ready",
         "symbol": symbol,
         "timeframe": timeframe,
         "candles_available": len(candles),
+        "minimum_candles": 100,
         "horizon": 10,
         "models": {
-            "structure": "ready_for_analysis",
-            "liquidity": "ready_for_analysis",
-            "momentum": "ready_for_analysis",
-            "volatility": "ready_for_analysis",
-            "machine_learning": "requires_training_and_validation"
+            "structure": "waiting" if len(candles) < 100 else "ready_for_analysis",
+            "liquidity": "waiting" if len(candles) < 100 else "ready_for_analysis",
+            "momentum": "waiting" if len(candles) < 100 else "ready_for_analysis",
+            "volatility": "waiting" if len(candles) < 100 else "ready_for_analysis",
+            "machine_learning": "not_trained"
         },
-        "scenarios": None
+        "scenarios": None,
+        "note": "Data readiness is not forecast validation."
     }
 
 
