@@ -544,3 +544,281 @@ def get_historical_statistics():
         )
 
         raise
+
+# --------------------------------------------------
+# HISTORICAL DATA QUALITY DIAGNOSTICS
+# --------------------------------------------------
+
+def get_historical_quality(
+    symbol: str | None = None,
+    timeframe: str | None = None,
+):
+    """
+    Analyze stored historical candles.
+    This function performs data-quality diagnostics only.
+    """
+
+    if symbol is not None:
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError("Invalid symbol")
+        symbol = symbol.strip().upper()
+
+    if timeframe is not None:
+        if timeframe not in ALLOWED_TIMEFRAMES:
+            raise ValueError("Unsupported timeframe")
+
+    timeframe_seconds = {
+        "1m": 60,
+        "5m": 300,
+        "15m": 900,
+        "30m": 1800,
+        "1h": 3600,
+        "4h": 14400,
+    }
+
+    conditions = []
+    params = []
+
+    if symbol:
+        conditions.append("symbol = %s")
+        params.append(symbol)
+
+    if timeframe:
+        conditions.append("timeframe = %s")
+        params.append(timeframe)
+
+    where_clause = (
+        "WHERE " + " AND ".join(conditions)
+        if conditions else ""
+    )
+
+    try:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+
+                # General OHLC and volume statistics
+
+                cur.execute(
+                    f"""
+                    SELECT
+                        COUNT(*) AS candles_total,
+
+                        COUNT(*) FILTER (
+                            WHERE
+                                high < GREATEST(open, close, low)
+                                OR
+                                low > LEAST(open, close, high)
+                                OR
+                                high < low
+                        ) AS invalid_ohlc,
+
+                        COUNT(*) FILTER (
+                            WHERE volume IS NULL
+                        ) AS missing_volume,
+
+                        COUNT(*) FILTER (
+                            WHERE tick_volume IS NULL
+                        ) AS missing_tick_volume,
+
+                        MIN(candle_time) AS first_candle,
+                        MAX(candle_time) AS last_candle
+
+                    FROM public.historical_candles
+                    {where_clause}
+                    """,
+                    params,
+                )
+
+                stats = cur.fetchone()
+
+                # Duplicate timestamps
+
+                cur.execute(
+                    f"""
+                    SELECT
+                        COUNT(*) AS duplicate_groups,
+                        COALESCE(
+                            SUM(record_count - 1),
+                            0
+                        ) AS duplicate_records
+
+                    FROM (
+                        SELECT
+                            symbol,
+                            timeframe,
+                            candle_time,
+                            COUNT(*) AS record_count
+
+                        FROM public.historical_candles
+                        {where_clause}
+
+                        GROUP BY
+                            symbol,
+                            timeframe,
+                            candle_time
+
+                        HAVING COUNT(*) > 1
+                    ) duplicates
+                    """,
+                    params,
+                )
+
+                duplicate_stats = cur.fetchone()
+
+                # Detect missing time intervals
+
+                cur.execute(
+                    f"""
+                    WITH ordered AS (
+                        SELECT
+                            symbol,
+                            timeframe,
+                            candle_time,
+
+                            LAG(candle_time) OVER (
+                                PARTITION BY symbol, timeframe
+                                ORDER BY candle_time
+                            ) AS previous_time
+
+                        FROM public.historical_candles
+                        {where_clause}
+                    ),
+
+                    gaps AS (
+                        SELECT
+                            timeframe,
+
+                            EXTRACT(
+                                EPOCH FROM (
+                                    candle_time - previous_time
+                                )
+                            ) AS gap_seconds
+
+                        FROM ordered
+                        WHERE previous_time IS NOT NULL
+                    )
+
+                    SELECT
+                        COUNT(*) FILTER (
+                            WHERE gap_seconds >
+                                CASE timeframe
+                                    WHEN '1m' THEN 60
+                                    WHEN '5m' THEN 300
+                                    WHEN '15m' THEN 900
+                                    WHEN '30m' THEN 1800
+                                    WHEN '1h' THEN 3600
+                                    WHEN '4h' THEN 14400
+                                END
+                        ) AS gap_count,
+
+                        COALESCE(
+                            SUM(
+                                GREATEST(
+                                    FLOOR(
+                                        gap_seconds /
+                                        CASE timeframe
+                                            WHEN '1m' THEN 60
+                                            WHEN '5m' THEN 300
+                                            WHEN '15m' THEN 900
+                                            WHEN '30m' THEN 1800
+                                            WHEN '1h' THEN 3600
+                                            WHEN '4h' THEN 14400
+                                        END
+                                    ) - 1,
+                                    1
+                                )
+                            ) FILTER (
+                                WHERE gap_seconds >
+                                    CASE timeframe
+                                        WHEN '1m' THEN 60
+                                        WHEN '5m' THEN 300
+                                        WHEN '15m' THEN 900
+                                        WHEN '30m' THEN 1800
+                                        WHEN '1h' THEN 3600
+                                        WHEN '4h' THEN 14400
+                                    END
+                            ),
+                            0
+                        ) AS missing_intervals
+
+                    FROM gaps
+                    """,
+                    params,
+                )
+
+                gap_stats = cur.fetchone()
+
+        candles_total = int(stats["candles_total"])
+        invalid_ohlc = int(stats["invalid_ohlc"])
+        duplicate_groups = int(
+            duplicate_stats["duplicate_groups"]
+        )
+        duplicate_records = int(
+            duplicate_stats["duplicate_records"]
+        )
+        gap_count = int(gap_stats["gap_count"])
+        missing_intervals = int(
+            gap_stats["missing_intervals"]
+        )
+        missing_volume = int(stats["missing_volume"])
+        missing_tick_volume = int(
+            stats["missing_tick_volume"]
+        )
+
+        if candles_total == 0:
+            quality_status = "empty"
+
+        elif invalid_ohlc > 0 or duplicate_records > 0:
+            quality_status = "warning"
+
+        elif gap_count > 0 or missing_volume > 0:
+            quality_status = "incomplete"
+
+        else:
+            quality_status = "good"
+
+        return {
+            "status": "ok",
+            "quality_status": quality_status,
+
+            "filters": {
+                "symbol": symbol,
+                "timeframe": timeframe,
+            },
+
+            "statistics": {
+                "candles_total": candles_total,
+                "candles_valid": (
+                    candles_total - invalid_ohlc
+                ),
+                "invalid_ohlc": invalid_ohlc,
+                "duplicate_groups": duplicate_groups,
+                "duplicate_records": duplicate_records,
+                "gap_count": gap_count,
+                "missing_intervals": missing_intervals,
+                "missing_volume": missing_volume,
+                "missing_tick_volume": missing_tick_volume,
+            },
+
+            "period": {
+                "first_candle": (
+                    int(stats["first_candle"].timestamp())
+                    if stats["first_candle"] else None
+                ),
+                "last_candle": (
+                    int(stats["last_candle"].timestamp())
+                    if stats["last_candle"] else None
+                ),
+            },
+
+            "note": (
+                "Historical data quality diagnostics only. "
+                "Time gaps may include legitimate market closures."
+            ),
+        }
+
+    except Exception:
+        logger.exception(
+            "Historical quality diagnostics failed"
+        )
+        raise
