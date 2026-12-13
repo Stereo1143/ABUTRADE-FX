@@ -3,7 +3,7 @@ import os
 import math
 import secrets
 from datetime import datetime, timezone
-from движок import fetch_ohlc, DataSourceError
+from data_sources import fetch_ohlc, DataSourceError
 from pathlib import Path
 from typing import Any
 
