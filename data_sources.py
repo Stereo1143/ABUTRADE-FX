@@ -1,21 +1,23 @@
 
 from datetime import datetime, timezone
 from typing import Any
-
+import math
 import httpx
-
 
 BASE_URL = "https://biquote.io"
 TIMEOUT = 15.0
+MAX_CANDLE_AGE_SECONDS = 60 * 60
 
 
 class DataSourceError(Exception):
-    """Raised when market data cannot be fetched or validated."""
+    pass
 
 
 def parse_time(value: str) -> datetime:
     try:
-        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        result = datetime.fromisoformat(
+            value.replace("Z", "+00:00")
+        )
         if result.tzinfo is None:
             result = result.replace(tzinfo=timezone.utc)
         return result.astimezone(timezone.utc)
@@ -28,8 +30,16 @@ async def fetch_ohlc(
     interval: str = "15m",
     limit: int = 200,
 ) -> dict[str, Any]:
-    if not symbol or not isinstance(symbol, str):
+
+    if not isinstance(symbol, str) or not symbol:
         raise DataSourceError("Invalid symbol")
+
+    allowed_intervals = {
+        "1m", "5m", "15m", "30m", "1h", "4h"
+    }
+
+    if interval not in allowed_intervals:
+        raise DataSourceError("Unsupported interval")
 
     if not 1 <= limit <= 500:
         raise DataSourceError("Limit must be between 1 and 500")
@@ -46,12 +56,12 @@ async def fetch_ohlc(
             payload = response.json()
 
     except (httpx.HTTPError, ValueError) as exc:
-        raise DataSourceError(f"BiQuote request failed: {exc}") from exc
+        raise DataSourceError("BiQuote request failed") from exc
 
     bars = payload.get("bars") if isinstance(payload, dict) else None
 
     if not isinstance(bars, list):
-        raise DataSourceError("Unexpected BiQuote response format")
+        raise DataSourceError("Unexpected BiQuote response")
 
     candles = []
 
@@ -59,32 +69,28 @@ async def fetch_ohlc(
         if not isinstance(bar, dict):
             continue
 
-        # Незакрытые свечи не используем.
         if bar.get("isOpen") is not False:
             continue
 
         try:
             candle_time = parse_time(bar["openTime"])
-            open_price = float(bar["open"])
-            high_price = float(bar["high"])
-            low_price = float(bar["low"])
-            close_price = float(bar["close"])
+            o = float(bar["open"])
+            h = float(bar["high"])
+            l = float(bar["low"])
+            c = float(bar["close"])
             volume = float(bar.get("volume", 0))
             tick_volume = float(bar.get("tickVolume", 0))
         except (KeyError, TypeError, ValueError):
             continue
 
-        values = [
-            open_price, high_price, low_price,
-            close_price, volume, tick_volume,
-        ]
+        values = [o, h, l, c, volume, tick_volume]
 
-        if not all(__import__("math").isfinite(v) for v in values):
+        if not all(math.isfinite(v) for v in values):
             continue
 
         if (
-            high_price < max(open_price, close_price, low_price)
-            or low_price > min(open_price, close_price, low_price)
+            h < max(o, c, l)
+            or l > min(o, c, h)
             or volume < 0
             or tick_volume < 0
         ):
@@ -92,10 +98,10 @@ async def fetch_ohlc(
 
         candles.append({
             "time": candle_time.timestamp(),
-            "open": open_price,
-            "high": high_price,
-            "low": low_price,
-            "close": close_price,
+            "open": o,
+            "high": h,
+            "low": l,
+            "close": c,
             "volume": volume,
             "tick_volume": tick_volume,
             "source": "BiQuote",
@@ -103,7 +109,17 @@ async def fetch_ohlc(
 
     candles.sort(key=lambda item: item["time"])
 
+    now = datetime.now(timezone.utc).timestamp()
     latest_time = candles[-1]["time"] if candles else None
+
+    age_seconds = (
+        now - latest_time if latest_time is not None else None
+    )
+
+    fresh = (
+        age_seconds is not None
+        and 0 <= age_seconds <= MAX_CANDLE_AGE_SECONDS
+    )
 
     return {
         "symbol": symbol,
@@ -112,5 +128,13 @@ async def fetch_ohlc(
         "count": len(candles),
         "candles": candles,
         "latest_closed_candle": latest_time,
-        "status": "ok" if candles else "waiting",
+        "age_seconds": age_seconds,
+        "fresh": fresh,
+        "analysis_allowed": fresh and len(candles) >= 100,
+        "volume_type": "tick_volume_proxy",
+        "status": (
+            "ok" if fresh else
+            "stale" if candles else
+            "waiting"
+        ),
     }
