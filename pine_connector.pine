@@ -1,0 +1,13 @@
+//@version=6
+indicator("LEGION_FX TradingView Connector", overlay=true)
+
+sendAlert = input.bool(true, "Enable alert payload")
+trendH1 = input.string("unknown", "H1 trend")
+trendM15 = input.string("unknown", "M15 trend")
+structure = input.string("unknown", "Structure")
+liquidity = input.string("unknown", "Liquidity")
+
+payload = '{"symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","price":' + str.tostring(close) + ',"trend_h1":"' + trendH1 + '","trend_m15":"' + trendM15 + '","structure":"' + structure + '","liquidity":"' + liquidity + '"}'
+
+if sendAlert and barstate.isconfirmed
+    alert(payload, alert.freq_once_per_bar_close)
