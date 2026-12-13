@@ -1,13 +1,27 @@
-//@version=6
-indicator("LEGION_FX TradingView Connector", overlay=true)
+
+ //@version=6
+indicator("ABUTRADE FX | Market Data Connector", overlay=true)
 
 sendAlert = input.bool(true, "Enable alert payload")
+
 trendH1 = input.string("unknown", "H1 trend")
 trendM15 = input.string("unknown", "M15 trend")
-structure = input.string("unknown", "Structure")
+structure = input.string("unknown", "Market Structure")
 liquidity = input.string("unknown", "Liquidity")
 
-payload = '{"symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","price":' + str.tostring(close) + ',"trend_h1":"' + trendH1 + '","trend_m15":"' + trendM15 + '","structure":"' + structure + '","liquidity":"' + liquidity + '"}'
+payload = '{"version":1' +
+    ',"symbol":"' + syminfo.ticker + '"' +
+    ',"timeframe":"' + timeframe.period + '"' +
+    ',"time":' + str.tostring(time_close) +
+    ',"open":' + str.tostring(open, format.mintick) +
+    ',"high":' + str.tostring(high, format.mintick) +
+    ',"low":' + str.tostring(low, format.mintick) +
+    ',"close":' + str.tostring(close, format.mintick) +
+    ',"volume":' + str.tostring(nz(volume, 0)) +
+    ',"trend_h1":"' + trendH1 + '"' +
+    ',"trend_m15":"' + trendM15 + '"' +
+    ',"structure":"' + structure + '"' +
+    ',"liquidity":"' + liquidity + '"}'
 
 if sendAlert and barstate.isconfirmed
     alert(payload, alert.freq_once_per_bar_close)
