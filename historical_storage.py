@@ -26,6 +26,9 @@ def get_connection():
 
 
 def validate_symbol_timeframe(symbol, timeframe):
+    if symbol is None or timeframe is None:
+        raise ValueError("Symbol and timeframe are required")
+
     symbol = str(symbol).strip().upper()
     timeframe = str(timeframe).strip().lower()
 
@@ -40,19 +43,42 @@ def validate_symbol_timeframe(symbol, timeframe):
     return symbol, timeframe
 
 
-def to_utc_datetime(value):
+def validate_nonnegative_integer(value, field_name):
     if isinstance(value, bool):
+        raise ValueError(f"Invalid {field_name}")
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Invalid {field_name}")
+
+    if (
+        not math.isfinite(number)
+        or number < 0
+        or not number.is_integer()
+    ):
+        raise ValueError(f"Invalid {field_name}")
+
+    return int(number)
+
+
+def to_utc_datetime(value):
+    if isinstance(value, bool) or value is None:
         raise ValueError("Invalid candle timestamp")
 
-    timestamp = float(value)
+    try:
+        timestamp = float(value)
 
-    if not math.isfinite(timestamp) or timestamp <= 0:
+        if not math.isfinite(timestamp) or timestamp <= 0:
+            raise ValueError("Invalid candle timestamp")
+
+        return datetime.fromtimestamp(
+            timestamp,
+            tz=timezone.utc
+        )
+
+    except (TypeError, ValueError, OverflowError, OSError):
         raise ValueError("Invalid candle timestamp")
-
-    return datetime.fromtimestamp(
-        timestamp,
-        tz=timezone.utc
-    )
 
 
 def to_number(value, field_name):
@@ -62,7 +88,10 @@ def to_number(value, field_name):
     if isinstance(value, bool):
         raise ValueError(f"Invalid {field_name}")
 
-    number = float(value)
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Invalid {field_name}")
 
     if not math.isfinite(number):
         raise ValueError(f"Invalid {field_name}")
@@ -79,33 +108,48 @@ def candle_to_database_row(
     if not isinstance(candle, dict):
         raise ValueError("Invalid candle format")
 
-    candle_time = to_utc_datetime(candle.get("time"))
+    candle_time = to_utc_datetime(
+        candle.get("time")
+    )
 
-    open_price = to_number(candle.get("open"), "open")
-    high_price = to_number(candle.get("high"), "high")
-    low_price = to_number(candle.get("low"), "low")
-    close_price = to_number(candle.get("close"), "close")
+    open_price = to_number(
+        candle.get("open"), "open"
+    )
+    high_price = to_number(
+        candle.get("high"), "high"
+    )
+    low_price = to_number(
+        candle.get("low"), "low"
+    )
+    close_price = to_number(
+        candle.get("close"), "close"
+    )
 
-    if None in (
+    prices = (
         open_price,
         high_price,
         low_price,
         close_price
-    ):
+    )
+
+    if any(value is None for value in prices):
         raise ValueError("OHLC values are required")
 
-    if min(
-        open_price,
-        high_price,
-        low_price,
-        close_price
-    ) <= 0:
+    if min(prices) <= 0:
         raise ValueError("OHLC values must be positive")
 
-    if high_price < max(open_price, close_price, low_price):
+    if high_price < max(
+        open_price,
+        close_price,
+        low_price
+    ):
         raise ValueError("Invalid candle high")
 
-    if low_price > min(open_price, close_price, high_price):
+    if low_price > min(
+        open_price,
+        close_price,
+        high_price
+    ):
         raise ValueError("Invalid candle low")
 
     volume = to_number(
@@ -113,25 +157,16 @@ def candle_to_database_row(
         "volume"
     )
 
+    if volume is not None and volume < 0:
+        raise ValueError("Volume cannot be negative")
+
     tick_volume = candle.get("tick_volume")
 
     if tick_volume is not None:
-        if isinstance(tick_volume, bool):
-            raise ValueError("Invalid tick_volume")
-
-        tick_volume_number = float(tick_volume)
-
-        if (
-            not math.isfinite(tick_volume_number)
-            or tick_volume_number < 0
-            or not tick_volume_number.is_integer()
-        ):
-            raise ValueError("Invalid tick_volume")
-
-        tick_volume = int(tick_volume_number)
-
-    if volume is not None and volume < 0:
-        raise ValueError("Volume cannot be negative")
+        tick_volume = validate_nonnegative_integer(
+            tick_volume,
+            "tick_volume"
+        )
 
     return (
         symbol,
@@ -192,6 +227,7 @@ def insert_candles(cur, rows):
         """
 
         cur.execute(query, params)
+
         inserted += len(cur.fetchall())
 
     return inserted
@@ -214,17 +250,23 @@ def save_historical_import(
     if not isinstance(candles, list):
         raise ValueError("Candles must be a list")
 
-    for name, value in (
-        ("rows_invalid", rows_invalid),
-        ("duplicates", duplicates),
-        ("possible_gaps", possible_gaps)
-    ):
-        if isinstance(value, bool) or int(value) < 0:
-            raise ValueError(f"Invalid {name}")
+    rows_invalid = validate_nonnegative_integer(
+        rows_invalid,
+        "rows_invalid"
+    )
 
-    rows_invalid = int(rows_invalid)
-    duplicates = int(duplicates)
-    possible_gaps = int(possible_gaps)
+    duplicates = validate_nonnegative_integer(
+        duplicates,
+        "duplicates"
+    )
+
+    possible_gaps = validate_nonnegative_integer(
+        possible_gaps,
+        "possible_gaps"
+    )
+
+    if file_name is not None:
+        file_name = str(file_name).strip() or None
 
     prepared_rows = [
         candle_to_database_row(
@@ -241,15 +283,19 @@ def save_historical_import(
     ]
 
     first_candle_at = (
-        min(candle_times) if candle_times else None
+        min(candle_times)
+        if candle_times else None
     )
 
     last_candle_at = (
-        max(candle_times) if candle_times else None
+        max(candle_times)
+        if candle_times else None
     )
 
+    rows_valid = len(prepared_rows)
+
     rows_total = (
-        len(candles)
+        rows_valid
         + rows_invalid
         + duplicates
     )
@@ -287,13 +333,13 @@ def save_historical_import(
                     SOURCE,
                     file_name,
                     rows_total,
-                    len(candles),
+                    rows_valid,
                     rows_invalid,
                     duplicates,
                     possible_gaps,
                     first_candle_at,
                     last_candle_at,
-                    "Historical CSV import"
+                    "Historical CSV import started"
                 )
             )
 
@@ -310,29 +356,30 @@ def save_historical_import(
             )
 
             database_duplicates = (
-                len(candles) - inserted
+                rows_valid - inserted
             )
 
             total_duplicates = (
                 duplicates + database_duplicates
             )
 
-            if inserted == 0 and len(candles) == 0:
+            if rows_valid == 0:
                 final_status = "failed"
-            elif (
-                rows_invalid > 0
-                or total_duplicates > 0
-            ):
+
+            elif rows_invalid > 0 or total_duplicates > 0:
                 final_status = "partial"
+
             else:
                 final_status = "imported"
 
             notes = (
                 f"CSV rows: {rows_total}. "
-                f"Valid rows: {len(candles)}. "
+                f"Valid rows: {rows_valid}. "
                 f"Invalid rows: {rows_invalid}. "
+                f"Inserted rows: {inserted}. "
                 f"Existing database duplicates: "
                 f"{database_duplicates}. "
+                f"Total duplicates: {total_duplicates}. "
                 f"Possible gaps: {possible_gaps}."
             )
 
@@ -360,7 +407,7 @@ def save_historical_import(
         "symbol": symbol,
         "timeframe": timeframe,
         "rows_total": rows_total,
-        "rows_valid": len(candles),
+        "rows_valid": rows_valid,
         "rows_invalid": rows_invalid,
         "inserted": inserted,
         "duplicates": total_duplicates,
