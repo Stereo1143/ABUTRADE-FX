@@ -32,6 +32,7 @@ async def fetch_gold_price() -> dict[str, Any]:
         ) as client:
             response = await client.get(
                 API_URL,
+                params={"symbol": "XAU-USD-SPOT"},
                 headers=headers,
             )
 
@@ -40,7 +41,7 @@ async def fetch_gold_price() -> dict[str, Any]:
 
     except httpx.HTTPStatusError as exc:
         raise GoldPriceError(
-            f"GoldPrice API returned HTTP {exc.response.status_code}"
+            f"GoldPrice API HTTP {exc.response.status_code}"
         ) from exc
 
     except (httpx.HTTPError, ValueError) as exc:
@@ -49,13 +50,32 @@ async def fetch_gold_price() -> dict[str, Any]:
         ) from exc
 
     if not isinstance(payload, dict):
-        raise GoldPriceError(
-            "Unexpected GoldPrice API response"
-        )
+        raise GoldPriceError("Invalid API response")
+
+    symbols = payload.get("symbols")
+
+    if not isinstance(symbols, list) or not symbols:
+        raise GoldPriceError("XAU price not found")
+
+    gold = next(
+        (
+            item for item in symbols
+            if isinstance(item, dict)
+            and item.get("symbol") == "XAU"
+        ),
+        None,
+    )
+
+    if gold is None:
+        raise GoldPriceError("XAU data missing")
 
     return {
-        "status": "connected",
+        "status": "ok",
         "source": "GoldPrice.dev",
-        "response": payload,
-        "note": "Price data only. Not a trading signal.",
+        "symbol": gold.get("symbol"),
+        "price": gold.get("price"),
+        "computed_at": gold.get("computed_at"),
+        "is_stale": gold.get("is_stale"),
+        "delayed_minutes": payload.get("delayed_minutes"),
+        "note": "Educational price data only.",
     }
