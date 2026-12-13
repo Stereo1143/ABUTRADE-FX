@@ -66,6 +66,96 @@
     </section>
 
     <aside class="right-col">
+      
+<section class="panel forecast-panel">
+  <div class="panel-head">
+    <div>
+      <div class="panel-title">ABUTRADE FUTURE FORECAST AI</div>
+      <div class="panel-sub">MULTI-MODEL · 10 CANDLES</div>
+    </div>
+    <span class="tag">DEMO AI</span>
+  </div>
+
+  <div class="section-body">
+    <div class="forecast-status">
+      <div class="kicker">FORECAST ENGINE</div>
+      <div class="forecast-main neutral" id="forecastStatus">
+        WAITING FOR MARKET DATA
+      </div>
+      <div class="feed-note" id="forecastDescription">
+        Прогноз появится после получения достаточных рыночных данных.
+      </div>
+    </div>
+
+    <div class="forecast-models">
+      <div class="row">
+        <span class="name">Market Structure AI</span>
+        <span class="tag" id="modelStructure">WAIT</span>
+      </div>
+      <div class="row">
+        <span class="name">Liquidity AI</span>
+        <span class="tag" id="modelLiquidity">WAIT</span>
+      </div>
+      <div class="row">
+        <span class="name">Momentum AI</span>
+        <span class="tag" id="modelMomentum">WAIT</span>
+      </div>
+      <div class="row">
+        <span class="name">Volatility AI</span>
+        <span class="tag" id="modelVolatility">WAIT</span>
+      </div>
+      <div class="row">
+        <span class="name">ML Forecast</span>
+        <span class="tag" id="modelML">WAIT</span>
+      </div>
+    </div>
+
+    <div class="forecast-scenarios">
+      <div class="forecast-card bullish">
+        <div class="label">BULLISH</div>
+        <div class="value" id="forecastBullish">—</div>
+        <div class="feed-note">Рост</div>
+      </div>
+
+      <div class="forecast-card bearish">
+        <div class="label">BEARISH</div>
+        <div class="value" id="forecastBearish">—</div>
+        <div class="feed-note">Снижение</div>
+      </div>
+
+      <div class="forecast-card sideways">
+        <div class="label">SIDEWAYS</div>
+        <div class="value" id="forecastSideways">—</div>
+        <div class="feed-note">Боковое движение</div>
+      </div>
+    </div>
+
+    <div class="forecast-details">
+      <div class="row">
+        <span class="name">Forecast horizon</span>
+        <span class="tag">10 CANDLES</span>
+      </div>
+      <div class="row">
+        <span class="name">Price range</span>
+        <span class="value" id="forecastRange">WAITING</span>
+      </div>
+      <div class="row">
+        <span class="name">Model accuracy</span>
+        <span class="value" id="forecastAccuracy">NOT TESTED</span>
+      </div>
+      <div class="row">
+        <span class="name">Ensemble AI</span>
+        <span class="value neutral" id="ensembleStatus">WAITING</span>
+      </div>
+    </div>
+
+    <div class="feed-note">
+      Educational forecast simulation. Probabilities and price ranges
+      will remain unavailable until the model is validated on historical data.
+      No trading execution.
+    </div>
+  </div>
+</section>
       <section class="panel">
         <div class="panel-head"><div><div class="panel-title" data-i18n="assistant">ABUTRADE ANALYST</div><div class="panel-sub" data-i18n="ruleEngine">Pine Script · rule-based engine</div></div><span class="tag">WAITING</span></div>
         <div class="section-body">
