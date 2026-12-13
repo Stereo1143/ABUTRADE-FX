@@ -19,7 +19,7 @@ uvicorn server.server:app --host 0.0.0.0 --port 8000
 ```
 Health endpoint: `/api/health`
 Latest panel data: `/api/market-state`
-Webhook receiver: `/webhook/YOUR_TOKEN`
+Webhook receiver: `/webhook/ABUTRADE_WEBHOOK_TOKEN`
 
 ## Connect the website to a hosted API
 In `app.js`, set `window.ABUTRADE_API_BASE` before the application code runs, or replace the empty `API_BASE` with the deployed server origin, e.g. `https://your-api-service.example`.
