@@ -73,6 +73,7 @@ async def start_signalr():
         data = normalize_message(message)
 
         if not isinstance(data, dict):
+            logger.warning("Unexpected tick format: %r", message)
             return
 
         if data.get("symbol") != SYMBOL:
@@ -86,13 +87,12 @@ async def start_signalr():
         )
 
     async def on_candle(message):
-            async def on_subscription_state(message):
-        logger.info("SUBSCRIPTION STATE: %r", message)
         logger.info("RAW CANDLE EVENT: %r", message)
 
         data = normalize_message(message)
 
         if not isinstance(data, dict):
+            logger.warning("Unexpected candle format: %r", message)
             return
 
         if data.get("symbol") != SYMBOL:
@@ -109,6 +109,9 @@ async def start_signalr():
         signalr_state["last_candle_at"] = (
             datetime.now(timezone.utc).isoformat()
         )
+
+    async def on_subscription_state(message):
+        logger.info("SUBSCRIPTION STATE: %r", message)
 
     client.on_open(on_open)
     client.on_close(on_close)
