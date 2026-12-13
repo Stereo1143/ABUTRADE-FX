@@ -42,11 +42,13 @@ async def start_signalr():
     )
 
     async def on_open():
-        signalr_state.update({
-            "status": "connected",
-            "connected": True,
-            "error": None,
-        })
+    logger.info("ABUTRADE DEBUG: on_open called")
+
+    signalr_state.update({
+        "status": "connected",
+        "connected": True,
+        "error": None,
+    })
 
         logger.info("BiQuote SignalR connected")
 
