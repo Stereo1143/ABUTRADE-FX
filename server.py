@@ -3,6 +3,7 @@ import os
 import math
 import secrets
 from datetime import datetime, timezone
+from engine.data_sources import fetch_ohlc, DataSourceError
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +68,23 @@ def store_candle(symbol: str, timeframe: str, candle: dict):
     market_candles[key] = candles[-MAX_CANDLES:]
     return len(market_candles[key])
 
+@app.get("/api/data-source")
+async def data_source(
+    symbol: str = "XAUUSD",
+    interval: str = "15m",
+    limit: int = 200,
+):
+    try:
+        result = await fetch_ohlc(
+            symbol=symbol,
+            interval=interval,
+            limit=limit,
+        )
+        return result
 
+    except DataSourceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+        
 @app.get("/api/health")
 def health():
     return {
