@@ -129,8 +129,19 @@ async def start_signalr():
             datetime.now(timezone.utc).isoformat()
         )
 
-    async def on_subscription_state(message):
-        logger.info("SUBSCRIPTION STATE: %r", message)
+async def on_subscription_state(message):
+    logger.info("========== BIQUOTE SUBSCRIPTION ==========")
+    logger.info("SUBSCRIPTION STATE RAW: %r", message)
+
+    data = normalize_message(message)
+
+    if isinstance(data, dict):
+        logger.info("SUBSCRIPTION STATUS: %s", data.get("status"))
+        logger.info("SUBSCRIPTION SYMBOL: %s", data.get("symbol"))
+        logger.info("SUBSCRIPTION INTERVAL: %s", data.get("interval"))
+        logger.info("SUBSCRIPTION ERROR: %s", data.get("error"))
+
+    logger.info("==========================================")
 
     client.on_open(on_open)
     client.on_close(on_close)
