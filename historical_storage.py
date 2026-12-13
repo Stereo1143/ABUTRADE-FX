@@ -430,6 +430,7 @@ def save_historical_import(
 # READ HISTORICAL CANDLES
 # --------------------------------------------------
 
+
 def get_historical_candles(
     symbol,
     timeframe,
@@ -454,7 +455,24 @@ def get_historical_candles(
     if start and end and start > end:
         raise ValueError("Start must be earlier than end")
 
-    query = """
+    conditions = [
+        "symbol = %s",
+        "timeframe = %s",
+    ]
+
+    params = [symbol, timeframe]
+
+    if start is not None:
+        conditions.append("candle_time >= %s")
+        params.append(start)
+
+    if end is not None:
+        conditions.append("candle_time <= %s")
+        params.append(end)
+
+    params.append(limit)
+
+    query = f"""
         SELECT
             id,
             symbol,
@@ -469,28 +487,14 @@ def get_historical_candles(
             source,
             import_id
         FROM historical_candles
-        WHERE symbol = %s
-          AND timeframe = %s
-          AND (%s IS NULL OR candle_time >= %s)
-          AND (%s IS NULL OR candle_time <= %s)
+        WHERE {" AND ".join(conditions)}
         ORDER BY candle_time DESC
         LIMIT %s
     """
 
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                query,
-                (
-                    symbol,
-                    timeframe,
-                    start,
-                    start,
-                    end,
-                    end,
-                    limit,
-                ),
-            )
+            cur.execute(query, params)
 
             rows = cur.fetchall()
 
@@ -517,6 +521,7 @@ def get_historical_candles(
     candles.reverse()
 
     return candles
+
 
 
 # --------------------------------------------------
