@@ -1,7 +1,5 @@
 
-import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,7 +9,6 @@ logger = logging.getLogger("ABUTRADE_SIGNALR")
 
 URL = "https://biquote.io/hubs/tick"
 SYMBOL = "XAUUSD"
-
 INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h"]
 
 signalr_state: dict[str, Any] = {
@@ -53,26 +50,24 @@ async def start_signalr():
 
         logger.info("BiQuote SignalR connected")
 
-        await client.send("Subscribe", [[SYMBOL]])
+        await client.send("Subscribe", [["XAUUSD"]])
 
         for interval in INTERVALS:
             await client.send(
                 "SubscribeCandles",
-                [[SYMBOL], interval]
+                [["XAUUSD"], interval]
             )
-
-        logger.info("BiQuote subscriptions requested")
 
     async def on_close():
         signalr_state.update({
             "status": "disconnected",
             "connected": False,
         })
-        logger.warning("BiQuote SignalR disconnected")
+        logger.warning("SignalR disconnected")
 
     async def on_error(error):
         signalr_state["error"] = str(error)
-        logger.error("BiQuote SignalR error: %s", error)
+        logger.error("SignalR error: %s", error)
 
     async def on_tick(message):
         data = normalize_message(message)
@@ -90,29 +85,36 @@ async def start_signalr():
             datetime.now(timezone.utc).isoformat()
         )
 
-  async def on_candle(message):
-    logger.info(
-        "RAW CANDLE EVENT: %r",
-        message
-    )
+    async def on_candle(message):
+        logger.info("RAW CANDLE EVENT: %r", message)
 
-    data = normalize_message(message)
+        data = normalize_message(message)
 
-    if not isinstance(data, dict):
-        logger.warning("Unexpected candle format")
-        return
+        if not isinstance(data, dict):
+            return
 
-    logger.info(
-        "CANDLE FIELDS: %s",
-        list(data.keys())
-    )
+        if data.get("symbol") != SYMBOL:
+            return
 
-    if data.get("symbol") != SYMBOL:
-        logger.warning("Unexpected candle symbol")
-        return
+        interval = data.get("interval")
 
-    latest_candles[str(data.get("interval", "unknown"))] = data
+        if interval not in INTERVALS:
+            logger.warning("Unknown candle interval: %s", interval)
+            return
 
-    signalr_state["last_candle_at"] = (
-        datetime.now(timezone.utc).isoformat()
-    )
+        latest_candles[interval] = data
+
+        signalr_state["last_candle_at"] = (
+            datetime.now(timezone.utc).isoformat()
+        )
+
+    client.on_open(on_open)
+    client.on_close(on_close)
+    client.on_error(on_error)
+
+    client.on("ReceiveTick", on_tick)
+    client.on("ReceiveCandle", on_candle)
+
+    signalr_state["status"] = "connecting"
+
+    await client.run()
