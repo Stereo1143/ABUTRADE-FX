@@ -3,11 +3,11 @@ import asyncio
 import os
 import math
 import secrets
+from data_health import build_data_health
 from historical_data_lab import (
     validate_csv,
     HistoricalDataError,
 )
-from data_health import build_data_health
 from goldprice_source import fetch_gold_price, GoldPriceError
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
