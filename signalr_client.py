@@ -90,30 +90,29 @@ async def start_signalr():
             datetime.now(timezone.utc).isoformat()
         )
 
-    async def on_candle(message):
-        data = normalize_message(message)
+  async def on_candle(message):
+    logger.info(
+        "RAW CANDLE EVENT: %r",
+        message
+    )
 
-        if not isinstance(data, dict):
-            return
+    data = normalize_message(message)
 
-        if data.get("symbol") != SYMBOL:
-            return
+    if not isinstance(data, dict):
+        logger.warning("Unexpected candle format")
+        return
 
-        if data.get("interval") not in INTERVALS:
-            return
+    logger.info(
+        "CANDLE FIELDS: %s",
+        list(data.keys())
+    )
 
-        latest_candles[data["interval"]] = data
+    if data.get("symbol") != SYMBOL:
+        logger.warning("Unexpected candle symbol")
+        return
 
-        signalr_state["last_candle_at"] = (
-            datetime.now(timezone.utc).isoformat()
-        )
+    latest_candles[str(data.get("interval", "unknown"))] = data
 
-    client.on_open(on_open)
-    client.on_close(on_close)
-    client.on_error(on_error)
-    client.on("ReceiveTick", on_tick)
-    client.on("ReceiveCandle", on_candle)
-
-    signalr_state["status"] = "connecting"
-
-    await client.run()
+    signalr_state["last_candle_at"] = (
+        datetime.now(timezone.utc).isoformat()
+    )
