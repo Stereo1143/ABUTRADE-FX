@@ -54,7 +54,9 @@ async def start_signalr():
 
         try:
             logger.info("Sending tick subscription")
+
             await client.send("Subscribe", [["XAUUSD"]])
+
             logger.info("Tick subscription request sent")
 
             for interval in INTERVALS:
@@ -76,7 +78,6 @@ async def start_signalr():
         except Exception as error:
             signalr_state["error"] = str(error)
             logger.exception("Subscription request failed")
-
     async def on_close():
         signalr_state.update({
             "status": "disconnected",
