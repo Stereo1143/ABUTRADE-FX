@@ -881,166 +881,28 @@ def historical_data_statistics():
 
 @app.get("/api/historical-data/quality")
 def historical_data_quality(
-    symbol: str = "XAUUSD",
-    timeframe: str = "15m",
-    limit: int = 10000,
+    symbol: str | None = None,
+    timeframe: str | None = None,
 ):
-
-    symbol = validate_symbol(symbol)
-    timeframe = validate_timeframe(timeframe)
-
-    if limit < 1 or limit > 10000:
-        raise HTTPException(
-            status_code=400,
-            detail="Limit must be between 1 and 10000",
-        )
-
-    timeframe_seconds = {
-        "1m": 60,
-        "5m": 300,
-        "15m": 900,
-        "30m": 1800,
-        "1h": 3600,
-        "4h": 14400,
-    }
-
     try:
-        candles = get_historical_candles(
+        return get_historical_quality(
             symbol=symbol,
             timeframe=timeframe,
-            limit=limit,
         )
 
-        candles = sorted(
-            candles,
-            key=lambda item: item["time"],
-        )
-
-        count = len(candles)
-        duplicates = 0
-        invalid_ohlc = 0
-        missing_volume = 0
-        possible_gaps = 0
-
-        interval = timeframe_seconds[timeframe]
-
-        timestamps = [
-            candle["time"]
-            for candle in candles
-        ]
-
-        for candle in candles:
-
-            open_price = float(candle["open"])
-            high_price = float(candle["high"])
-            low_price = float(candle["low"])
-            close_price = float(candle["close"])
-
-            if (
-                not all(
-                    math.isfinite(value)
-                    for value in (
-                        open_price,
-                        high_price,
-                        low_price,
-                        close_price,
-                    )
-                )
-                or high_price < max(
-                    open_price,
-                    close_price,
-                    low_price,
-                )
-                or low_price > min(
-                    open_price,
-                    close_price,
-                    high_price,
-                )
-            ):
-                invalid_ohlc += 1
-
-            if candle.get("volume") is None:
-                missing_volume += 1
-
-        for index in range(1, len(timestamps)):
-
-            difference = (
-                timestamps[index]
-                - timestamps[index - 1]
-            )
-
-            if difference == 0:
-                duplicates += 1
-
-            elif difference > interval:
-                missing_intervals = (
-                    difference // interval
-                ) - 1
-
-                possible_gaps += max(
-                    0,
-                    missing_intervals,
-                )
-
-        valid_rows = (
-            count
-            - invalid_ohlc
-        )
-
-        quality_status = "good"
-
-        if count == 0:
-            quality_status = "empty"
-
-        elif invalid_ohlc > 0 or duplicates > 0:
-            quality_status = "warning"
-
-        elif possible_gaps > 0 or missing_volume > 0:
-            quality_status = "incomplete"
-
-        return {
-            "status": "ok",
-            "quality_status": quality_status,
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "source": "Neon PostgreSQL",
-            "statistics": {
-                "candles_total": count,
-                "candles_valid": valid_rows,
-                "invalid_ohlc": invalid_ohlc,
-                "duplicates": duplicates,
-                "possible_gaps": possible_gaps,
-                "missing_volume": missing_volume,
-            },
-            "period": {
-                "first_candle": (
-                    candles[0]["time"]
-                    if candles else None
-                ),
-                "last_candle": (
-                    candles[-1]["time"]
-                    if candles else None
-                ),
-            },
-            "note": (
-                "Historical data quality diagnostics only."
-            ),
-        }
-
-    except ValueError as exc:
+    except ValueError as error:
         raise HTTPException(
             status_code=400,
-            detail=str(exc),
+            detail=str(error),
         )
 
     except Exception:
         logger.exception(
-            "Historical data quality check failed"
+            "Historical quality endpoint failed"
         )
-
         raise HTTPException(
             status_code=500,
-            detail="Historical data quality check failed. Check Render logs.",
+            detail="Historical quality diagnostics failed",
         )
 
 # --------------------------------------------------
