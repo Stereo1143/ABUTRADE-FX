@@ -3,6 +3,8 @@ import asyncio
 import os
 import math
 import secrets
+from data_health import build_data_health
+from goldprice_source import fetch_gold_price, GoldPriceError
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -362,6 +364,49 @@ async def goldprice_test():
             status_code=502,
             detail=str(exc),
         )
+@app.get("/api/data-health")
+async def data_health():
+    biquote_result, goldprice_result = await asyncio.gather(
+        fetch_ohlc(
+            symbol="XAUUSD",
+            interval="15m",
+            limit=200,
+        ),
+        fetch_gold_price(),
+        return_exceptions=True,
+    )
+
+    if isinstance(biquote_result, Exception):
+        biquote_result = {
+            "status": "error",
+            "count": 0,
+            "analysis_allowed": False,
+            "latest_closed_candle": None,
+            "error": type(biquote_result).__name__,
+        }
+
+    if isinstance(goldprice_result, Exception):
+        goldprice_result = {
+            "status": "error",
+            "computed_at": None,
+            "price": None,
+            "error": type(goldprice_result).__name__,
+        }
+
+    result = build_data_health(
+        biquote=biquote_result,
+        goldprice=goldprice_result,
+    )
+
+    result["sources"]["BiQuote"]["request_status"] = (
+        biquote_result.get("status", "unknown")
+    )
+
+    result["sources"]["GoldPrice.dev"]["request_status"] = (
+        goldprice_result.get("status", "unknown")
+    )
+
+    return result
 
 # Static website must be mounted after all API routes.
 app.mount(
