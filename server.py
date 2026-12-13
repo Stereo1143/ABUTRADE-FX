@@ -21,7 +21,10 @@ from historical_data_lab import (
     validate_csv,
     HistoricalDataError,
 )
-from historical_storage import save_historical_import
+from historical_storage import (
+    save_historical_import,
+    get_historical_candles,
+)
 from indicator_engine import analyze_market
 from signalr_client import (
     start_signalr,
@@ -789,6 +792,73 @@ async def historical_data_import(
         raise HTTPException(
             status_code=500,
             detail="Historical data import failed. Check Render logs.",
+        )
+
+
+# --------------------------------------------------
+# HISTORICAL DATA READ FROM NEON
+# --------------------------------------------------
+
+@app.get("/api/historical-data")
+def historical_data_read(
+    symbol: str = "XAUUSD",
+    timeframe: str = "15m",
+    limit: int = 500,
+    start: datetime | None = None,
+    end: datetime | None = None,
+):
+
+    symbol = validate_symbol(symbol)
+    timeframe = validate_timeframe(timeframe)
+
+    if limit < 1 or limit > 10000:
+        raise HTTPException(
+            status_code=400,
+            detail="Limit must be between 1 and 10000",
+        )
+
+    if start and end and start > end:
+        raise HTTPException(
+            status_code=400,
+            detail="Start must be earlier than end",
+        )
+
+    try:
+
+        candles = get_historical_candles(
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+            start=start,
+            end=end,
+        )
+
+        return {
+            "status": "ok",
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "count": len(candles),
+            "candles": candles,
+            "source": "Neon PostgreSQL",
+            "note": "Historical educational data.",
+        }
+
+    except ValueError as exc:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Historical data read failed"
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Historical data read failed. Check Render logs.",
         )
 
 
