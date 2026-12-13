@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
+from database import check_database
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
@@ -552,3 +552,8 @@ app.mount(
     ),
     name="site",
 )
+@app.get("/api/database/health")
+async def database_health():
+    return check_database()@app.get("/api/database/health")
+async def database_health():
+    return check_database()
