@@ -41,7 +41,7 @@ async def start_signalr():
         retry_multiplier=2,
     )
 
-       async def on_open():
+async def on_open():
         logger.info("ABUTRADE DEBUG: on_open called")
 
         signalr_state.update({
