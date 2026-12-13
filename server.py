@@ -106,7 +106,18 @@ async def data_source(
 
     except DataSourceError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
-        
+ 
+@app.get("/api/signalr")
+def signalr_status():
+    return {
+        "connection": signalr_state,
+        "symbol": "XAUUSD",
+        "latest_tick": latest_tick,
+        "latest_candles": latest_candles,
+        "timeframes": ["1m", "5m", "15m", "30m", "1h", "4h"],
+        "note": "Educational market data diagnostics only."
+    }
+       
 @app.get("/api/health")
 def health():
     return {
