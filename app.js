@@ -42,7 +42,7 @@ document.getElementById("langBtn").addEventListener("click",()=>{
 
 
 // Set this to your deployed API origin after publishing the server, e.g. https://your-service.onrender.com
-const API_BASE = window.ABUTRADE_API_BASE || "";
+const API_BASE = window.ABUTRADE_API_BASE || "https://abutrade-fx.onrender.com";
 
 // ABUTRADE FX data bridge. The panel stays in WAITING state until real webhook data arrives.
 async function refreshMarketState() {
