@@ -1,49 +1,81 @@
-
 import asyncio
 import json
 import logging
-import os
-from datetime import datetime, timezone
+from typing import Any
 
 from pysignalr.client import SignalRClient
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("ABUTRADE_SIGNALR")
-
-SIGNALR_URL = os.getenv(
-    "BIQUOTE_SIGNALR_URL",
-    "https://biquote.io/hubs/tick"
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s"
 )
 
-async def on_open():
-    logger.info("SignalR connected")
+logger = logging.getLogger("ABUTRADE_SIGNALR")
 
-async def on_close():
-    logger.warning("SignalR disconnected")
+URL = "https://biquote.io/hubs/tick"
+SYMBOLS = ["XAUUSD"]
 
-async def on_error(error):
-    logger.error("SignalR error: %s", error)
+INTERVALS = [
+    "1m", "5m", "15m",
+    "30m", "1h", "4h"
+]
 
-async def on_tick(message):
-    logger.info("ReceiveTick: %s", json.dumps(message))
 
-async def on_candle(message):
-    logger.info("ReceiveCandle: %s", json.dumps(message))
+def log_message(event: str, message: Any):
+    logger.info(
+        "%s: %s",
+        event,
+        json.dumps(message, ensure_ascii=False, default=str)
+    )
 
-async def run_client():
+
+async def main():
     client = SignalRClient(
-        SIGNALR_URL,
+        URL,
         retry_count=10,
         retry_sleep=5,
+        retry_multiplier=2,
     )
+
+    async def on_open():
+        logger.info("Connected to BiQuote SignalR")
+
+        await client.send("Subscribe", [SYMBOLS])
+
+        for interval in INTERVALS:
+            await client.send(
+                "SubscribeCandles",
+                [SYMBOLS, interval]
+            )
+
+        logger.info("Subscriptions requested")
+
+    async def on_close():
+        logger.warning("SignalR disconnected")
+
+    async def on_error(error):
+        logger.error("SignalR error: %s", error)
+
+    async def on_tick(message):
+        log_message("ReceiveTick", message)
+
+    async def on_candle(message):
+        log_message("ReceiveCandle", message)
 
     client.on_open(on_open)
     client.on_close(on_close)
     client.on_error(on_error)
+
     client.on("ReceiveTick", on_tick)
     client.on("ReceiveCandle", on_candle)
 
+    logger.info("Starting ABUTRADE SignalR client")
+
     await client.run()
 
+
 if __name__ == "__main__":
-    asyncio.run(run_client())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        logger.info("Client stopped")
