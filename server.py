@@ -1,5 +1,6 @@
 
 import asyncio
+import logging
 import math
 import os
 import secrets
@@ -8,7 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from historical_storage import save_historical_import
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
@@ -20,6 +21,7 @@ from historical_data_lab import (
     validate_csv,
     HistoricalDataError,
 )
+from historical_storage import save_historical_import
 from indicator_engine import analyze_market
 from signalr_client import (
     start_signalr,
@@ -29,14 +31,30 @@ from signalr_client import (
 )
 
 
+# --------------------------------------------------
+# CONFIGURATION
+# --------------------------------------------------
+
 BASE_DIR = Path(__file__).resolve().parent
 
+logger = logging.getLogger(__name__)
+
 WEBHOOK_TOKEN = os.getenv(
-    "ABUTRADE_WEBHOOK_TOKEN", ""
+    "ABUTRADE_WEBHOOK_TOKEN",
+    "",
 )
 
 MAX_CANDLES = 2000
 MAX_CSV_CHARS = 5_000_000
+
+ALLOWED_TIMEFRAMES = {
+    "1m",
+    "5m",
+    "15m",
+    "30m",
+    "1h",
+    "4h",
+}
 
 latest_state: dict[str, Any] = {}
 market_candles: dict[str, list[dict[str, float]]] = {}
@@ -48,10 +66,16 @@ market_candles: dict[str, list[dict[str, float]]] = {}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    signalr_task = asyncio.create_task(start_signalr())
+
+    signalr_task = asyncio.create_task(
+        start_signalr()
+    )
+
+    logger.info("ABUTRADE FX started")
 
     try:
         yield
+
     finally:
         signalr_task.cancel()
 
@@ -60,19 +84,22 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
+        logger.info("ABUTRADE FX stopped")
+
 
 app = FastAPI(
     title="ABUTRADE FX API",
-    version="3.4.0",
+    version="3.5.0",
     lifespan=lifespan,
 )
 
 
 # --------------------------------------------------
-# WEBHOOK HELPERS
+# HELPERS
 # --------------------------------------------------
 
 def check_token(token: str):
+
     if not WEBHOOK_TOKEN:
         raise HTTPException(
             status_code=503,
@@ -90,6 +117,7 @@ def check_token(token: str):
 
 
 def clean_candle(data: dict):
+
     try:
         item = {
             "time": float(data["time"]),
@@ -107,8 +135,8 @@ def clean_candle(data: dict):
         )
 
     if not all(
-        math.isfinite(v)
-        for v in item.values()
+        math.isfinite(value)
+        for value in item.values()
     ):
         raise HTTPException(
             status_code=400,
@@ -141,6 +169,7 @@ def store_candle(
     timeframe: str,
     candle: dict,
 ):
+
     key = f"{symbol}:{timeframe}"
 
     candles = market_candles.setdefault(
@@ -153,12 +182,41 @@ def store_candle(
         and candles[-1]["time"] == candle["time"]
     ):
         candles[-1] = candle
+
     else:
         candles.append(candle)
 
-    market_candles[key] = candles[-MAX_CANDLES:]
+    market_candles[key] = (
+        candles[-MAX_CANDLES:]
+    )
 
     return len(market_candles[key])
+
+
+def validate_symbol(symbol: str):
+
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+        or len(symbol.strip()) > 32
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid symbol",
+        )
+
+    return symbol.strip().upper()
+
+
+def validate_timeframe(timeframe: str):
+
+    if timeframe not in ALLOWED_TIMEFRAMES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported timeframe",
+        )
+
+    return timeframe
 
 
 # --------------------------------------------------
@@ -167,10 +225,14 @@ def store_candle(
 
 @app.get("/api/health")
 def health():
+
     return {
         "status": "ok",
         "project": "ABUTRADE FX",
-        "version": "3.4.0",
+        "version": "3.5.0",
+        "timestamp": datetime.now(
+            timezone.utc
+        ).isoformat(),
     }
 
 
@@ -180,10 +242,18 @@ def health():
 
 @app.get("/api/database/health")
 def database_health():
+
     try:
-        return check_database()
+        result = check_database()
+
+        return result
 
     except Exception:
+
+        logger.exception(
+            "Database health check failed"
+        )
+
         return {
             "status": "error",
             "message": "Database health check failed",
@@ -200,6 +270,13 @@ async def data_source(
     interval: str = "15m",
     limit: int = 200,
 ):
+
+    if limit < 1 or limit > MAX_CANDLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid candle limit",
+        )
+
     try:
         return await fetch_ohlc(
             symbol=symbol,
@@ -208,6 +285,7 @@ async def data_source(
         )
 
     except DataSourceError:
+
         raise HTTPException(
             status_code=502,
             detail="Market data source unavailable",
@@ -220,6 +298,7 @@ async def data_source(
 
 @app.get("/api/signalr")
 def signalr_status():
+
     return {
         "connection": signalr_state,
         "symbol": "XAUUSD",
@@ -243,6 +322,7 @@ def signalr_status():
 
 @app.get("/api/market-state")
 def market_state():
+
     if not latest_state:
         return {
             "status": "waiting",
@@ -261,6 +341,7 @@ def get_candles(
     symbol: str = "XAUUSD",
     timeframe: str = "15",
 ):
+
     candles = market_candles.get(
         f"{symbol}:{timeframe}",
         [],
@@ -283,6 +364,7 @@ async def receive_webhook(
     token: str,
     request: Request,
 ):
+
     check_token(token)
 
     try:
@@ -300,17 +382,11 @@ async def receive_webhook(
             detail="JSON object required",
         )
 
-    symbol = payload.get("symbol")
-    timeframe = payload.get("timeframe")
+    symbol = validate_symbol(
+        payload.get("symbol")
+    )
 
-    if (
-        not isinstance(symbol, str)
-        or not symbol.strip()
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid symbol",
-        )
+    timeframe = payload.get("timeframe")
 
     if (
         not isinstance(timeframe, str)
@@ -320,6 +396,8 @@ async def receive_webhook(
             status_code=400,
             detail="Invalid timeframe",
         )
+
+    timeframe = timeframe.strip()
 
     allowed = {
         "symbol",
@@ -337,7 +415,9 @@ async def receive_webhook(
     }
 
     cleaned["received_at"] = (
-        datetime.now(timezone.utc).isoformat()
+        datetime.now(
+            timezone.utc
+        ).isoformat()
     )
 
     candle_count = None
@@ -352,11 +432,12 @@ async def receive_webhook(
             "close",
         )
     ):
+
         candle = clean_candle(payload)
 
         candle_count = store_candle(
-            symbol.strip(),
-            timeframe.strip(),
+            symbol,
+            timeframe,
             candle,
         )
 
@@ -381,7 +462,9 @@ async def indicators(
     symbol: str = "XAUUSD",
     interval: str = "15m",
 ):
+
     try:
+
         data = await fetch_ohlc(
             symbol=symbol,
             interval=interval,
@@ -391,6 +474,7 @@ async def indicators(
         return analyze_market(data)
 
     except DataSourceError:
+
         raise HTTPException(
             status_code=502,
             detail="Market data source unavailable",
@@ -398,7 +482,7 @@ async def indicators(
 
 
 # --------------------------------------------------
-# EDUCATIONAL FORECAST DATA STATUS
+# EDUCATIONAL DATA STATUS
 # --------------------------------------------------
 
 @app.get("/api/forecast")
@@ -406,6 +490,7 @@ async def forecast(
     symbol: str = "XAUUSD",
     timeframe: str = "15",
 ):
+
     interval_map = {
         "1": "1m",
         "5": "5m",
@@ -424,6 +509,7 @@ async def forecast(
         )
 
     try:
+
         data = await fetch_ohlc(
             symbol=symbol,
             interval=interval,
@@ -431,6 +517,7 @@ async def forecast(
         )
 
     except DataSourceError:
+
         raise HTTPException(
             status_code=502,
             detail="Market data source unavailable",
@@ -438,6 +525,7 @@ async def forecast(
 
     candles_count = data["count"]
     fresh = data["fresh"]
+
     enough_data = candles_count >= 100
 
     analysis_allowed = (
@@ -448,10 +536,13 @@ async def forecast(
 
     if not candles_count:
         status = "waiting"
+
     elif not fresh:
         status = "stale"
+
     elif not enough_data:
         status = "insufficient_data"
+
     else:
         status = "data_ready"
 
@@ -483,15 +574,17 @@ async def forecast(
 
 
 # --------------------------------------------------
-# GOLDPRICE TEST
+# GOLDPRICE
 # --------------------------------------------------
 
 @app.get("/api/goldprice-test")
 async def goldprice_test():
+
     try:
         return await fetch_gold_price()
 
     except GoldPriceError:
+
         raise HTTPException(
             status_code=502,
             detail="GoldPrice source unavailable",
@@ -504,17 +597,29 @@ async def goldprice_test():
 
 @app.get("/api/data-health")
 async def data_health():
-    biquote_result, goldprice_result = await asyncio.gather(
-        fetch_ohlc(
-            symbol="XAUUSD",
-            interval="15m",
-            limit=200,
-        ),
-        fetch_gold_price(),
-        return_exceptions=True,
+
+    biquote_result, goldprice_result = (
+        await asyncio.gather(
+            fetch_ohlc(
+                symbol="XAUUSD",
+                interval="15m",
+                limit=200,
+            ),
+            fetch_gold_price(),
+            return_exceptions=True,
+        )
     )
 
-    if isinstance(biquote_result, Exception):
+    if isinstance(
+        biquote_result,
+        Exception,
+    ):
+
+        logger.warning(
+            "BiQuote health request failed: %s",
+            type(biquote_result).__name__,
+        )
+
         biquote_result = {
             "status": "error",
             "count": 0,
@@ -523,7 +628,16 @@ async def data_health():
             "error": type(biquote_result).__name__,
         }
 
-    if isinstance(goldprice_result, Exception):
+    if isinstance(
+        goldprice_result,
+        Exception,
+    ):
+
+        logger.warning(
+            "GoldPrice health request failed: %s",
+            type(goldprice_result).__name__,
+        )
+
         goldprice_result = {
             "status": "error",
             "computed_at": None,
@@ -537,33 +651,32 @@ async def data_health():
     )
 
     result["sources"]["BiQuote"]["request_status"] = (
-        biquote_result.get("status", "unknown")
+        biquote_result.get(
+            "status",
+            "unknown",
+        )
     )
 
     result["sources"]["GoldPrice.dev"]["request_status"] = (
-        goldprice_result.get("status", "unknown")
+        goldprice_result.get(
+            "status",
+            "unknown",
+        )
     )
 
     return result
 
 
 # --------------------------------------------------
-# HISTORICAL DATA LAB
+# HISTORICAL DATA VALIDATION
 # --------------------------------------------------
 
 @app.post("/api/historical-data/validate")
-
-# --------------------------------------------------
-# HISTORICAL DATA IMPORT
-# --------------------------------------------------
-
-@app.post("/api/historical-data/import")
-async def historical_data_import(payload: dict):
+async def historical_data_validate(
+    payload: dict,
+):
 
     csv_content = payload.get("csv")
-    symbol = payload.get("symbol", "XAUUSD")
-    timeframe = payload.get("timeframe", "15m")
-    file_name = payload.get("file_name")
 
     if not isinstance(csv_content, str):
         raise HTTPException(
@@ -578,48 +691,50 @@ async def historical_data_import(payload: dict):
         )
 
     try:
-        result = validate_csv(csv_content)
 
-        saved = save_historical_import(
-            symbol=symbol,
-            timeframe=timeframe,
-            candles=result["candles"],
-            rows_invalid=result["rows_invalid"],
-            duplicates=result["duplicates"],
-            possible_gaps=result["possible_gaps"],
-            file_name=file_name,
+        result = validate_csv(
+            csv_content
         )
 
-        return saved
+        result.pop(
+            "candles",
+            None,
+        )
+
+        return result
 
     except HistoricalDataError as exc:
+
         raise HTTPException(
             status_code=400,
             detail=str(exc),
         )
 
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        )
 
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="Historical data import failed",
-        )
 # --------------------------------------------------
 # HISTORICAL DATA IMPORT
 # --------------------------------------------------
 
 @app.post("/api/historical-data/import")
-async def historical_data_import(payload: dict):
+async def historical_data_import(
+    payload: dict,
+):
 
     csv_content = payload.get("csv")
-    symbol = payload.get("symbol", "XAUUSD")
-    timeframe = payload.get("timeframe", "15m")
-    file_name = payload.get("file_name")
+
+    symbol = payload.get(
+        "symbol",
+        "XAUUSD",
+    )
+
+    timeframe = payload.get(
+        "timeframe",
+        "15m",
+    )
+
+    file_name = payload.get(
+        "file_name"
+    )
 
     if not isinstance(csv_content, str):
         raise HTTPException(
@@ -634,7 +749,10 @@ async def historical_data_import(payload: dict):
         )
 
     try:
-        result = validate_csv(csv_content)
+
+        result = validate_csv(
+            csv_content
+        )
 
         saved = save_historical_import(
             symbol=symbol,
@@ -649,22 +767,31 @@ async def historical_data_import(payload: dict):
         return saved
 
     except HistoricalDataError as exc:
+
         raise HTTPException(
             status_code=400,
             detail=str(exc),
         )
 
     except ValueError as exc:
+
         raise HTTPException(
             status_code=400,
             detail=str(exc),
         )
 
     except Exception:
+
+        logger.exception(
+            "Historical data import failed"
+        )
+
         raise HTTPException(
             status_code=500,
-            detail="Historical data import failed",
+            detail="Historical data import failed. Check Render logs.",
         )
+
+
 # --------------------------------------------------
 # STATIC WEBSITE
 # MUST BE LAST
