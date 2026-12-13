@@ -1,5 +1,6 @@
 import os
-import secrets
+import secretsimport os
+import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -68,3 +69,37 @@ def home():
     return FileResponse(BASE_DIR / "index.html")
 
 app.mount("/", StaticFiles(directory=BASE_DIR, html=True), name="site")
+
+@app.get("/api/goldprice-test")
+async def goldprice_test():
+    api_key = os.getenv("GOLDPRICE_API_KEY")
+
+    if not api_key:
+        return {
+            "status": "error",
+            "message": "API key is missing"
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                "https://api.goldprice.dev/v1/prices",
+                params={"symbol": "XAU-USD-SPOT"},
+                headers={
+                    "Authorization": f"Bearer {api_key}"
+                }
+            )
+
+        return {
+            "status": "ok" if response.status_code == 200 else "error",
+            "http_status": response.status_code,
+            "response": response.json() if response.status_code == 200 else None,
+            "message": "GoldPrice API connection test"
+        }
+
+    except Exception as error:
+        return {
+            "status": "error",
+            "message": type(error).__name__
+        }
+
